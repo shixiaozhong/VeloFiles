@@ -427,7 +427,11 @@ fn point(root: &str) -> Option<Point> {
     Some((directory(&root_handle(root)?)?.0, j.UsnJournalID, j.NextUsn))
 }
 
-pub(crate) fn scan(root: &str, sizes: bool) -> Option<VolumeIndex> {
+pub(crate) fn scan(
+    root: &str,
+    sizes: bool,
+    active: &(dyn Fn() -> bool + Sync),
+) -> Option<VolumeIndex> {
     let (serial, journal, next) = point(root)?;
     let mut vol = VolumeIndex::new(root.to_owned());
     let mut seed = None;
@@ -436,7 +440,7 @@ pub(crate) fn scan(root: &str, sizes: bool) -> Option<VolumeIndex> {
         if let Some(layout) = walk(
             root,
             serial,
-            &|| started.elapsed() < Duration::from_secs(120),
+            &|| active() && started.elapsed() < Duration::from_secs(120),
             Some(&mut vol),
         ) {
             vol.finalize_scan();
@@ -444,7 +448,7 @@ pub(crate) fn scan(root: &str, sizes: bool) -> Option<VolumeIndex> {
         }
     }
     if seed.is_none() {
-        vol = crate::ntfs::scan_non_ntfs_volume(root);
+        vol = crate::ntfs::scan_non_ntfs_volume(root, active)?;
     }
     vol.refs_serial = Some(serial);
     vol.journal_id = journal;

@@ -1,5 +1,5 @@
 import { containerShape, panelStyle } from "../../ui/chrome";
-// About section (application identity, Argus-style grouped update controls, and index service updates).
+// About section (application identity, Argus-style grouped update controls).
 import { cleanup, Clipboard, Image, Notifications, signal, View } from "nsh";
 import { OsShell } from "os-shell";
 import appIcon from "../../../assets/icon.png";
@@ -17,8 +17,6 @@ import {
   cancelUpdateDownload,
   checkUpdatesManually,
   downloadAvailableUpdate,
-  indexStatus,
-  installIndexService,
   installQueuedOnQuit,
   lastUpdateCheckAt,
   lastUpdateCheckSource,
@@ -29,7 +27,6 @@ import {
   openNewTab,
   openOnboardingModal,
   openUpdateDownloadPage,
-  serviceUpdating,
   setAutoCheckUpdates,
   setAutoDownloadUpdates,
   setNotifyOnUpdate,
@@ -594,34 +591,6 @@ export function SettingsAboutSection(props: { showCard: ShowCardFn; cpuCount: nu
           </View>
         </View>
 
-        {/* Optional Index Service Update Notice */}
-        <If when={indexStatus().serviceInstalled && indexStatus().serviceUpdateAvailable}>
-          <View
-            testID="about-service-update-notice"
-            style={containerShape()}
-            class="flex-row flex-wrap items-center justify-between gap-2.5 border border-primary/30 bg-accent/60 px-4 py-3"
-          >
-            <View class="flex-1 min-w-[180px] flex-row items-center gap-2">
-              <Icon name="shield" size={14} tone="primary" />
-              <Text class="flex-1 text-foreground">
-                {t("launcher.updateServiceHint")}
-              </Text>
-            </View>
-            <Button
-              label={
-                serviceUpdating()
-                  ? t("launcher.updatingServiceBtn")
-                  : t("launcher.updateService")
-              }
-              icon="download"
-              variant="primary"
-              size="sm"
-              disabled={serviceUpdating()}
-              testID="about-update-service-btn"
-              onPress={installIndexService}
-            />
-          </View>
-        </If>
       </View>
     </If>
   );

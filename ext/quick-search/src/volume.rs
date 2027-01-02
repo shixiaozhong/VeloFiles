@@ -182,12 +182,17 @@ pub struct VolumeIndex {
     pub next_usn: i64,
     /// ReFS uses an independent V3 size journal and 128-bit file identifiers.
     pub(crate) refs_serial: Option<u64>,
+    pub(crate) sizes_only: bool,
     #[cfg(feature = "service-tests")]
     pub restored_search: bool,
     pub(crate) size_changes: crate::size_changes::History,
 }
 
 impl VolumeIndex {
+    pub fn release_sizes(&mut self) {
+        self.size_changes = Default::default();
+    }
+
     /// Creates an empty volume rooted at `root`.
     pub fn new(root: String) -> Self {
         let trimmed = root.trim_end_matches(['\\', '/']);
@@ -215,6 +220,7 @@ impl VolumeIndex {
             journal_id: 0,
             next_usn: 0,
             refs_serial: None,
+            sizes_only: false,
             #[cfg(feature = "service-tests")]
             restored_search: false,
             size_changes: Default::default(),

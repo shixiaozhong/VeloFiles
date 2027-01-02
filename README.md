@@ -122,7 +122,9 @@ Get-FileHash .\VeloFiles-v*-windows-*-setup.exe -Algorithm SHA256
 <details>
 <summary>How do I search the entire drive?</summary>
 
-By default, search covers common user folders. In **Settings → Search & Launcher**, enable **Quick Launcher & Search** and choose **Install Service**. Installation requires administrator approval. You can then search with your regular account. Both installer and portable builds include the service.
+The Windows installer sets up the index service and may ask for administrator approval. The portable build does not install a service on launch. Without the service or administrator access, search covers common user folders and folder sizes use recursive scans.
+
+Search and automatic folder sizes work independently. In **Settings → Search & Launcher → Index maintenance**, check the status and cache size, rebuild the index, clear saved snapshots or repair the service.
 
 </details>
 

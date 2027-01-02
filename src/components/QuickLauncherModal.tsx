@@ -1,5 +1,4 @@
 import { createListVisibility } from "./file-list/listVisibility";
-import { CompactButton } from "../ui/Button";
 import { colors } from "shadcn-nsh/theme";
 import { panelStyle, rowShape, rowState } from "../ui/chrome";
 // Listary-style Quick Launcher & ultra-fast NTFS MFT file search panel/window.
@@ -17,8 +16,6 @@ import {
   hasLauncherWindowActivated,
   iconStyle,
   indexStatus,
-  installIndexService,
-  serviceUpdating,
   launcherFocusSeq,
   launcherNotice,
   launcherOpen,
@@ -249,20 +246,6 @@ export function QuickLauncherPanel(props: { standalone?: boolean }) {
           class="flex-row items-center justify-between gap-2 border-b border-border bg-card/60 px-3.5 py-1.5"
         >
           <Text variant="detail" class="truncate text-muted-foreground">{statusLine()}</Text>
-          <If when={!indexStatus().serviceConnected && !indexStatus().isElevated}>
-            <View desktop={props.standalone ? { windowDrag: false } : undefined}>
-              <CompactButton
-                accessibilityLabel={t("launcher.installServiceA11y")}
-                disabled={serviceUpdating()}
-                onPress={installIndexService}
-                kind="action"
-                class="h-6 flex-row items-center gap-1 border px-2"
-              >
-                <Icon name="shield" size={11} tone="primary" />
-                <Text variant="control" class="font-medium text-primary">{t("launcher.installService")}</Text>
-              </CompactButton>
-            </View>
-          </If>
         </View>
 
         {/* Optional Status Notice Banner */}

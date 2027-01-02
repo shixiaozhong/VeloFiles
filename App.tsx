@@ -43,7 +43,6 @@ import { OnboardingModal } from "./src/components/OnboardingModal";
 import { QuickLauncherModal, QuickLauncherPanel } from "./src/components/QuickLauncherModal";
 import { QuickLookModal } from "./src/components/QuickLookModal";
 import { ReleaseNotesView } from "./src/components/ReleaseNotesView";
-import { ServiceUpdateBanner } from "./src/components/ServiceUpdateBanner";
 import { SettingsView } from "./src/components/SettingsView";
 import { ShelfPanel } from "./src/components/ShelfPanel";
 import { Sidebar } from "./src/components/Sidebar";
@@ -397,7 +396,6 @@ function App(props: { windowId: string; onCloseWindow: () => void }) {
                             </View>
 
                             <ShelfPanel />
-                            <ServiceUpdateBanner />
                           </View>
                         }
                       >

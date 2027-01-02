@@ -513,6 +513,7 @@ pub mod fixtures {
         let serial = vol.size_changes.layout.table()?.read().ok()?.serial;
         snapshot::stored_cursor(path, serial, vol.journal_id, vol.next_usn)
     }
+    pub static SEARCH_FIXTURE_DIR: OnceLock<std::path::PathBuf> = OnceLock::new();
     pub static FIXTURE_DIR: OnceLock<std::path::PathBuf> = OnceLock::new();
     pub fn fixture_ids(root: &str, paths: &[String]) -> Option<(u32, Vec<(u64, usize)>)> {
         identify(root, paths)

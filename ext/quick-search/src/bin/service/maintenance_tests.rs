@@ -453,3 +453,6 @@ mod workloads {
 
 #[path = "search_snapshot_tests.rs"]
 mod search_snapshots;
+
+#[path = "session_tests.rs"]
+mod sessions;

@@ -19,6 +19,33 @@ use crate::service_ipc::{self, PipeRequest, PipeResponse};
 use crate::types::{IndexStatus, MruEntry, SearchHit, SearchResponse};
 use crate::volume::VolumeIndex;
 
+static SEARCH: AtomicBool = AtomicBool::new(true);
+
+#[cfg(windows)]
+pub(crate) fn search_enabled() -> bool {
+    SEARCH.load(Ordering::Acquire)
+}
+
+/// One process-wide preference transition, independent of the initiating window.
+pub fn configure(search: bool, sizes: bool) {
+    let names_changed = SEARCH.swap(search, Ordering::AcqRel) != search;
+    let sizes_changed = FOLDER_SIZES.swap(sizes, Ordering::AcqRel) != sizes;
+    #[cfg(windows)]
+    if search || sizes {
+        service_ipc::managed::schedule();
+    }
+    if !search && !sizes {
+        stop_index();
+    } else if names_changed || (!search && sizes_changed) {
+        reset_index();
+    } else if sizes_changed && !sizes {
+        let mut state = engine().inner.write().unwrap_or_else(|e| e.into_inner());
+        for v in &mut state.volumes {
+            v.release_sizes();
+        }
+    }
+}
+
 pub(crate) static FOLDER_SIZES: AtomicBool = AtomicBool::new(false);
 
 struct EngineState {
@@ -292,12 +319,38 @@ fn probe_and_sync_service(eng: &SearchEngine, epoch: u64) -> bool {
     {
         return false;
     }
-    let response = service_ipc::send_request(&PipeRequest::Status {
-        folder_sizes: FOLDER_SIZES.load(Ordering::Acquire),
-    })
-    .ok();
+    let search = SEARCH.load(Ordering::Acquire);
+    let folder_sizes = FOLDER_SIZES.load(Ordering::Acquire);
+    let response = match service_ipc::send_request(&PipeRequest::Session {
+        search,
+        folder_sizes,
+        idle: UI_IDLE.load(Ordering::Acquire),
+    }) {
+        Ok(PipeResponse::Error { .. }) if search => {
+            service_ipc::send_request(&PipeRequest::Status { folder_sizes }).ok()
+        }
+        other => other.ok(),
+    };
     let mut guard = eng.inner.write().unwrap_or_else(|e| e.into_inner());
     eng.generation.load(Ordering::Acquire) == epoch && apply_probe(&mut guard, response)
+}
+
+#[cfg(windows)]
+pub fn cache_bytes(clear: bool) -> Result<f64, String> {
+    let mut bytes = 0u64;
+    if service_ipc::is_service_installed() {
+        let req = if clear {
+            PipeRequest::ClearCache
+        } else {
+            PipeRequest::Inspect
+        };
+        match service_ipc::send_request(&req)? {
+            PipeResponse::Cache { bytes: used } => bytes += used,
+            _ => return Err("Service cache maintenance unavailable".into()),
+        }
+    }
+    bytes += crate::index_cache::manage_cache(clear)?;
+    Ok(bytes as f64)
 }
 
 /// Refresh on a worker. The synchronous start path only returns a memory snapshot.
@@ -394,7 +447,12 @@ fn start_generation(eng: &'static SearchEngine, include_drives: Vec<String>, ret
             let started = Instant::now();
 
             // 1. Populate tiny static virtual Windows system tools (~16 entries, zero disk I/O).
-            let apps = apps::scan_applications();
+            let search = SEARCH.load(Ordering::Acquire);
+            let apps = if search {
+                apps::scan_applications()
+            } else {
+                Vec::new()
+            };
             if generation.load(Ordering::Acquire) != epoch {
                 return;
             }
@@ -407,7 +465,24 @@ fn start_generation(eng: &'static SearchEngine, include_drives: Vec<String>, ret
             }
 
             // 2. If VeloFilesIndexService is online, attach directly (or trigger service rebuild when requested).
-            if was_service {
+            if FOLDER_SIZES.load(Ordering::Acquire) {
+                if was_service {
+                    let _ = service_ipc::send_request(&PipeRequest::ResetSizes);
+                } else if force {
+                    #[cfg(windows)]
+                    {
+                        let mut state = inner.write().unwrap_or_else(|e| e.into_inner());
+                        if generation.load(Ordering::Acquire) != epoch {
+                            return;
+                        }
+                        for vol in &mut state.volumes {
+                            vol.release_sizes();
+                        }
+                        let _ = crate::index_cache::reset_size_cache();
+                    }
+                }
+            }
+            if was_service && search {
                 let _ = service_ipc::send_request(&PipeRequest::Rebuild {
                     folder_sizes: FOLDER_SIZES.load(Ordering::Acquire),
                     include_drives: include_drives.clone(),
@@ -419,7 +494,23 @@ fn start_generation(eng: &'static SearchEngine, include_drives: Vec<String>, ret
 
             // 3. Otherwise build local file index via NTFS MFT + ReFS/fixed drives (if elevated) or user-folder fallback.
             let elevated = elevation::is_elevated();
-            let (mode, volumes, err_msg, watch_usn) = if elevated {
+            let (mode, volumes, err_msg, watch_usn) = if !search {
+                #[cfg(windows)]
+                let vols = if elevated {
+                    crate::search_snapshot::size_volumes(&ntfs::list_fixed_drives(&include_drives))
+                } else {
+                    Vec::new()
+                };
+                #[cfg(not(windows))]
+                let vols: Vec<VolumeIndex> = Vec::new();
+                let available = !vols.is_empty();
+                (
+                    if available { "ntfs-mft" } else { "fallback" }.to_owned(),
+                    vols,
+                    None,
+                    available,
+                )
+            } else if elevated {
                 let fixed_drives = ntfs::list_fixed_drives(&include_drives);
                 if fixed_drives.is_empty() {
                     let fb = fallback::scan_user_folders();
@@ -477,6 +568,11 @@ fn start_generation(eng: &'static SearchEngine, include_drives: Vec<String>, ret
                 }
                 guard.reconnecting = false;
                 guard.volumes = volumes;
+                if !FOLDER_SIZES.load(Ordering::Acquire) {
+                    for v in &mut guard.volumes {
+                        v.release_sizes();
+                    }
+                }
                 guard.mode = mode;
                 guard.state = "ready".to_owned();
                 guard.scan_ms = (elapsed_ms * 10.0).round() / 10.0;
@@ -485,7 +581,7 @@ fn start_generation(eng: &'static SearchEngine, include_drives: Vec<String>, ret
             }
 
             // 3. Start lightweight USN Journal incremental sync loop if NTFS MFT is active.
-            if watch_usn {
+            if watch_usn && search {
                 last_usn_poll_ms.store(boot.elapsed().as_millis() as u64, Ordering::Release);
                 run_usn_watcher_loop(
                     inner,
@@ -501,6 +597,36 @@ fn start_generation(eng: &'static SearchEngine, include_drives: Vec<String>, ret
 
 /// Stops indexing / USN watcher and releases in-memory index buffers.
 pub fn stop_index() {
+    let connected = engine()
+        .inner
+        .read()
+        .unwrap_or_else(|e| e.into_inner())
+        .mode
+        == "service";
+    reset_index();
+    #[cfg(windows)]
+    if connected {
+        let eng = engine();
+        let epoch = eng.generation.load(Ordering::Acquire);
+        let _ = std::thread::Builder::new()
+            .name("index-session-close".into())
+            .spawn(move || {
+                let _probe = eng.probe_lock.lock().unwrap_or_else(|e| e.into_inner());
+                if eng.generation.load(Ordering::Acquire) == epoch
+                    && eng.inner.read().unwrap_or_else(|e| e.into_inner()).state == "idle"
+                {
+                    let _ = service_ipc::send_request(&PipeRequest::Session {
+                        search: false,
+                        folder_sizes: false,
+                        idle: true,
+                    });
+                }
+            });
+    }
+    #[cfg(not(windows))]
+    let _ = connected;
+}
+fn reset_index() {
     let eng = engine();
     let mut guard = eng.inner.write().unwrap_or_else(|e| e.into_inner());
     eng.generation.fetch_add(1, Ordering::AcqRel);
@@ -554,19 +680,7 @@ fn run_service_heartbeat_loop(eng: &'static SearchEngine, epoch: u64, drives: Ve
             let guard = eng.inner.read().unwrap_or_else(|e| e.into_inner());
             (guard.mode == "service", guard.reconnecting)
         };
-        if connected {
-            let idle = UI_IDLE.load(Ordering::Acquire);
-            if matches!(
-                service_ipc::send_request(&PipeRequest::Heartbeat {
-                    idle,
-                    folder_sizes: FOLDER_SIZES.load(Ordering::Acquire)
-                }),
-                Ok(PipeResponse::Ack { .. })
-            ) {
-                failures = 0;
-                continue;
-            }
-        } else if !reconnecting && !service_ipc::is_service_installed() {
+        if !connected && !reconnecting && !service_ipc::is_service_installed() {
             continue;
         }
         if probe_and_sync_service(eng, epoch) {
@@ -624,7 +738,7 @@ fn sync_local_usn_if_stale(eng: &SearchEngine, min_interval_ms: u64) {
         return;
     }
     let mut guard = eng.inner.write().unwrap_or_else(|e| e.into_inner());
-    if guard.mode == "ntfs-mft" && guard.usn_watching {
+    if SEARCH.load(Ordering::Acquire) && guard.mode == "ntfs-mft" && guard.usn_watching {
         for vol in &mut guard.volumes {
             if vol.journal_id != 0 {
                 let _ = ntfs::poll_usn_updates(vol);
@@ -690,7 +804,7 @@ pub fn search_cancellable(
     submitted: Instant,
     cancelled: &(dyn Fn() -> bool + Sync),
 ) -> SearchResponse {
-    if cancelled() {
+    if !SEARCH.load(Ordering::Acquire) || cancelled() {
         return SearchResponse::default();
     }
     let mut queue_ms = submitted.elapsed().as_secs_f64() * 1000.0;

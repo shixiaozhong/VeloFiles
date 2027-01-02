@@ -1,3 +1,4 @@
+import { IndexMaintenance } from "./IndexMaintenance";
 import { CompactButton } from "../../ui/Button";
 // Quick Launcher & Search and Disk Space Analyzer (DiskTree) settings sections.
 import { View } from "nsh";
@@ -16,13 +17,9 @@ import {
   globalHotkeyCombo,
   globalHotkeyEnabled,
   globalHotkeyError,
-  indexStatus,
-  installIndexService,
   quickSearchEnabled,
-  rebuildSearchIndex,
   resolveDiskTreeWorkers,
   resolveEffectiveDiskTreeWorkerPreset,
-  serviceUpdating,
   setDiskTreeApparentSize,
   setDiskTreeDepth,
   setDiskTreeEnabled,
@@ -34,7 +31,6 @@ import {
   setGlobalHotkeyCombo,
   setGlobalHotkeyEnabled,
   setQuickSearchEnabled,
-  uninstallIndexService,
   type DiskTreeMetric,
   type DiskTreeSort,
   type DiskTreeWorkerPreset,
@@ -43,7 +39,6 @@ import {
 import { Switch, Badge, Icon, Separator, Text } from "../../ui";
 import {
   DISK_TREE_KEYWORDS,
-  formatIndexSummary,
   OptionChip,
   SettingCard,
   SETTINGS_KEYWORDS,
@@ -92,75 +87,7 @@ export function SettingsToolsSection(props: { showCard: ShowCardFn; cpuCount: nu
               />
             }
           >
-            <If when={quickSearchEnabled()}>
-              <View class="gap-3 border-t border-border pt-3">
-                <View class="flex-row items-center justify-between gap-2">
-                  <Text variant="detail" class="flex-1 text-muted-foreground">{formatIndexSummary()}</Text>
-                  <If when={indexStatus().serviceConnected}>
-                    <Badge label={t("settings.launcher.serviceActive")} />
-                  </If>
-                </View>
-
-                <View class="flex-row flex-wrap gap-2">
-                  <CompactButton
-                    accessibilityLabel={t("launcher.rebuildIndexA11y")}
-                    disabled={serviceUpdating() || indexStatus().state === "indexing"}
-                    onPress={rebuildSearchIndex}
-                    class="h-8 min-w-[140px] flex-1 flex-row items-center justify-center gap-1.5 border px-3"
-                  >
-                    <Icon name="refresh-cw" size={13} tone="muted" class="shrink-0" />
-                    <Text class="truncate text-foreground">{t("launcher.rebuildIndex")}</Text>
-                  </CompactButton>
-                  <If when={!indexStatus().serviceInstalled}>
-                    <CompactButton
-                      accessibilityLabel={t("launcher.installServiceA11y")}
-                      disabled={serviceUpdating()}
-                      onPress={installIndexService}
-                      kind="action"
-                      class="h-8 min-w-[140px] flex-1 flex-row items-center justify-center gap-1.5 border px-3"
-                    >
-                      <Icon name="shield" size={13} tone="primary" class="shrink-0" />
-                      <Text variant="control" class="truncate font-medium text-primary">
-                        {t("launcher.installService")}
-                      </Text>
-                    </CompactButton>
-                  </If>
-                  <If when={indexStatus().serviceInstalled && indexStatus().serviceUpdateAvailable}>
-                    <CompactButton
-                      testID="settings-update-service-btn"
-                      disabled={serviceUpdating()}
-                      accessibilityLabel={t("launcher.updateServiceA11y")}
-                      onPress={installIndexService}
-                      kind="action"
-                      class="h-8 min-w-[140px] flex-1 flex-row items-center justify-center gap-1.5 border px-3"
-                    >
-                      <Icon name="download" size={13} tone="primary" class="shrink-0" />
-                      <Text variant="control" class="truncate font-medium text-primary">
-                        {serviceUpdating() ? t("launcher.updatingServiceBtn") : t("launcher.updateService")}
-                      </Text>
-                    </CompactButton>
-                  </If>
-                  <If when={indexStatus().serviceInstalled}>
-                    <CompactButton
-                      accessibilityLabel={t("settings.launcher.uninstallServiceA11y")}
-                      disabled={serviceUpdating()}
-                      onPress={uninstallIndexService}
-                      class="h-8 min-w-[140px] flex-1 flex-row items-center justify-center gap-1.5 border px-3"
-                    >
-                      <Icon name="trash-2" size={13} tone="destructive" class="shrink-0" />
-                      <Text class="truncate text-foreground">
-                        {t("settings.launcher.uninstallService")}
-                      </Text>
-                    </CompactButton>
-                  </If>
-                </View>
-                <If when={indexStatus().serviceInstalled && indexStatus().serviceUpdateAvailable}>
-                  <Text variant="detail" class="text-muted-foreground">
-                    {t("launcher.updateServiceHint")}
-                  </Text>
-                </If>
-              </View>
-            </If>
+            <IndexMaintenance />
           </SettingCard>
 
           <If when={quickSearchEnabled()}>

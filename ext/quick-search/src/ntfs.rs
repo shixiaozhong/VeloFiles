@@ -102,19 +102,30 @@ pub fn scan_fixed_volume(drive: &FixedDrive) -> Result<VolumeIndex, String> {
     scan_with_sizes(drive, false)
 }
 pub fn scan_with_sizes(drive: &FixedDrive, sizes: bool) -> Result<VolumeIndex, String> {
+    scan_active(drive, sizes, &|| true)
+}
+
+pub(crate) fn scan_active(
+    drive: &FixedDrive,
+    sizes: bool,
+    active: &(dyn Fn() -> bool + Sync),
+) -> Result<VolumeIndex, String> {
+    if !active() {
+        return Err("Index generation cancelled".into());
+    }
     #[cfg(windows)]
     if !drive.is_ntfs
         && crate::mft::refs::is_refs(&drive.root)
-        && let Some(vol) = crate::mft::refs::scan(&drive.root, sizes)
+        && let Some(vol) = crate::mft::refs::scan(&drive.root, sizes, active)
     {
         return Ok(vol);
     }
     #[cfg(not(windows))]
     let _ = sizes;
     if drive.is_ntfs {
-        scan_ntfs_volume(&drive.root)
+        scan_ntfs_volume(&drive.root, active)
     } else {
-        Ok(scan_non_ntfs_volume(&drive.root))
+        scan_non_ntfs_volume(&drive.root, active).ok_or_else(|| "Index generation cancelled".into())
     }
 }
 
@@ -125,7 +136,10 @@ pub(crate) fn skip_search_name(name: &str) -> bool {
 }
 
 /// Fast multi-threaded traversal for ReFS Dev Drives, exFAT, and FAT32 volumes.
-pub fn scan_non_ntfs_volume(drive_root: &str) -> VolumeIndex {
+pub(crate) fn scan_non_ntfs_volume(
+    drive_root: &str,
+    active: &(dyn Fn() -> bool + Sync),
+) -> Option<VolumeIndex> {
     use std::fs;
     use std::path::{Path, PathBuf};
     use std::sync::Mutex;
@@ -142,6 +156,9 @@ pub fn scan_non_ntfs_volume(drive_root: &str) -> VolumeIndex {
     let mut seeds: Vec<(PathBuf, u64)> = Vec::new();
     if let Ok(rd) = fs::read_dir(&root_path) {
         for entry in rd.flatten() {
+            if !active() {
+                return None;
+            }
             let Ok(ft) = entry.file_type() else {
                 continue;
             };
@@ -159,6 +176,9 @@ pub fn scan_non_ntfs_volume(drive_root: &str) -> VolumeIndex {
                 let p = entry.path();
                 if let Ok(sub_rd) = fs::read_dir(&p) {
                     for sub in sub_rd.flatten() {
+                        if !active() {
+                            return None;
+                        }
                         let Ok(sft) = sub.file_type() else {
                             continue;
                         };
@@ -183,7 +203,7 @@ pub fn scan_non_ntfs_volume(drive_root: &str) -> VolumeIndex {
 
     if seeds.is_empty() {
         vol.finalize_scan();
-        return vol;
+        return Some(vol);
     }
 
     let queue = Mutex::new(seeds);
@@ -205,7 +225,10 @@ pub fn scan_non_ntfs_volume(drive_root: &str) -> VolumeIndex {
                         let Some((start_dir, start_frn)) = task else {
                             break;
                         };
-                        walk_subtree(&start_dir, start_frn, &mut local);
+                        if !active() {
+                            break;
+                        }
+                        walk_subtree(&start_dir, start_frn, &mut local, active);
                     }
                     local
                 })
@@ -214,9 +237,17 @@ pub fn scan_non_ntfs_volume(drive_root: &str) -> VolumeIndex {
         handles.into_iter().filter_map(|h| h.join().ok()).collect()
     });
 
-    fn walk_subtree(dir: &Path, dir_frn: u64, out: &mut Vec<(u64, u64, String, bool)>) {
+    fn walk_subtree(
+        dir: &Path,
+        dir_frn: u64,
+        out: &mut Vec<(u64, u64, String, bool)>,
+        active: &dyn Fn() -> bool,
+    ) {
         let mut stack: Vec<(PathBuf, u64, u32)> = vec![(dir.to_path_buf(), dir_frn, 0)];
         while let Some((cur, parent_frn, depth)) = stack.pop() {
+            if !active() {
+                return;
+            }
             if depth > 24 {
                 continue;
             }
@@ -244,18 +275,24 @@ pub fn scan_non_ntfs_volume(drive_root: &str) -> VolumeIndex {
         }
     }
 
+    if !active() {
+        return None;
+    }
     let extra: usize = batches.iter().map(|b| b.len()).sum();
     vol.entries.reserve(extra);
     vol.frn_sorted.reserve(extra);
     vol.name_arena.reserve(extra.saturating_mul(20));
     for batch in batches {
         for (frn, parent_frn, name, is_dir) in batch {
+            if !active() {
+                return None;
+            }
             vol.push_bulk(frn, parent_frn, &name, is_dir);
         }
     }
     vol.finalize_scan();
 
-    vol
+    Some(vol)
 }
 
 /// Watches a non-NTFS volume (such as a ReFS Dev Drive) using `ReadDirectoryChangesW`
@@ -289,18 +326,32 @@ where
                 FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
                 None,
                 OPEN_EXISTING,
-                FILE_FLAG_BACKUP_SEMANTICS,
+                FILE_FLAG_BACKUP_SEMANTICS
+                    | windows::Win32::Storage::FileSystem::FILE_FLAG_OVERLAPPED,
                 None,
             )
         }) else {
             return;
         };
 
+        use windows::Win32::Foundation::{WAIT_OBJECT_0, WAIT_TIMEOUT};
+        use windows::Win32::System::IO::{CancelIoEx, GetOverlappedResult, OVERLAPPED};
+        use windows::Win32::System::Threading::{CreateEventW, WaitForSingleObject};
+        let Ok(event) = (unsafe { CreateEventW(None, true, false, PCWSTR::null()) }) else {
+            unsafe {
+                let _ = CloseHandle(handle);
+            }
+            return;
+        };
         let mut buf = vec![0u64; 4096]; // 32 KB aligned buffer
         let buf_bytes = (buf.len() * std::mem::size_of::<u64>()) as u32;
 
         while !should_stop() {
             let mut returned = 0u32;
+            let mut ov = OVERLAPPED {
+                hEvent: event,
+                ..Default::default()
+            };
             let ok = unsafe {
                 ReadDirectoryChangesW(
                     handle,
@@ -308,12 +359,28 @@ where
                     buf_bytes,
                     true,
                     FILE_NOTIFY_CHANGE_FILE_NAME | FILE_NOTIFY_CHANGE_DIR_NAME,
-                    Some(&mut returned),
                     None,
+                    Some(&mut ov),
                     None,
                 )
             };
-            if ok.is_err() || returned == 0 || should_stop() {
+            if ok.is_err() {
+                break;
+            }
+            // A quiet drive may have no changes for hours. Retire the
+            // pending operation before releasing its buffer or handle.
+            loop {
+                let status = unsafe { WaitForSingleObject(event, 500) };
+                if status == WAIT_OBJECT_0 {
+                    break;
+                }
+                if status != WAIT_TIMEOUT || should_stop() {
+                    let _ = unsafe { CancelIoEx(handle, Some(&ov)) };
+                    break;
+                }
+            }
+            let done = unsafe { GetOverlappedResult(handle, &ov, &mut returned, true) };
+            if done.is_err() || returned == 0 || should_stop() {
                 break;
             }
 
@@ -347,6 +414,7 @@ where
         }
 
         unsafe {
+            let _ = CloseHandle(event);
             let _ = CloseHandle(handle);
         }
     }
@@ -384,7 +452,7 @@ pub(crate) fn journal_info(
 /// Enumerates an entire NTFS volume directly from its MFT using `FSCTL_ENUM_USN_DATA`.
 ///
 /// Requires Administrator elevation on Windows.
-pub fn scan_ntfs_volume(drive_root: &str) -> Result<VolumeIndex, String> {
+fn scan_ntfs_volume(drive_root: &str, active: &dyn Fn() -> bool) -> Result<VolumeIndex, String> {
     #[cfg(windows)]
     {
         use std::mem::size_of;
@@ -453,7 +521,7 @@ pub fn scan_ntfs_volume(drive_root: &str) -> Result<VolumeIndex, String> {
         let mut buf_u64 = vec![0u64; 8192];
         let buf_byte_len = (buf_u64.len() * size_of::<u64>()) as u32;
 
-        loop {
+        while active() {
             let mut returned = 0u32;
             let ok = unsafe {
                 DeviceIoControl(
@@ -551,6 +619,9 @@ pub fn scan_ntfs_volume(drive_root: &str) -> Result<VolumeIndex, String> {
 ///
 /// Returns the number of applied mutations, or None for a failed or partial read.
 pub fn poll_usn_updates(vol: &mut VolumeIndex) -> Option<usize> {
+    if vol.sizes_only && !vol.size_changes.active() {
+        return Some(0);
+    }
     #[cfg(windows)]
     if vol.refs_serial.is_some() {
         if !vol.size_changes.active() {
@@ -697,6 +768,10 @@ fn read_updates(vol: &mut VolumeIndex, mut replay: Option<&mut LayoutReplay<'_>>
             | USN_REASON_SECURITY_CHANGE;
         let names = replay.as_ref().is_some_and(|r| r.names);
         let track_sizes = !names && (replay.is_some() || vol.size_changes.active());
+        let hint = (vol.sizes_only && track_sizes)
+            .then(|| crate::mft::windows::root_handle(&vol.root))
+            .flatten();
+        let mut parents = std::collections::HashMap::new();
 
         // Drain up to 64 MiB of USN records per catch-up so large software installs or archive
         // extractions after idle never get truncated mid-journal; exits early as soon as caught up.
@@ -816,10 +891,36 @@ fn read_updates(vol: &mut VolumeIndex, mut replay: Option<&mut LayoutReplay<'_>>
                             };
                             String::from_utf16_lossy(name)
                         });
-                        vol.record_size_change(parent_frn, dir.as_deref(), rec.Usn);
+                        if vol.sizes_only {
+                            let id = rec.ParentFileReferenceNumber;
+                            let path = if parents.len() < 1024 {
+                                parents
+                                    .entry(id)
+                                    .or_insert_with(|| {
+                                        crate::mft::windows::changed_parent(
+                                            hint.as_ref()?,
+                                            &vol.root,
+                                            id,
+                                        )
+                                    })
+                                    .clone()
+                            } else {
+                                None
+                            };
+                            match path {
+                                Some(path) => vol.record_size_path(path, dir.as_deref(), rec.Usn),
+                                None => vol.size_changes.expire_keys(rec.Usn.saturating_add(1)),
+                            }
+                        } else {
+                            vol.record_size_change(parent_frn, dir.as_deref(), rec.Usn);
+                        }
                     }
                 }
 
+                if vol.sizes_only {
+                    offset += rec_len;
+                    continue;
+                }
                 if (reason & USN_REASON_FILE_DELETE) != 0 {
                     vol.remove(frn);
                     applied += 1;

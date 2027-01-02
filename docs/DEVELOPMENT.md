@@ -30,11 +30,32 @@ nsh build
 nsh run
 ```
 
+### Index service setup and runtime
+
+`scripts/package-windows.ps1` embeds `scripts/index-service.iss` into Inno Setup. After copying files, the installer runs the bundled helper. Updates reuse backup, startup verification and rollback. The uninstaller checks ownership so an obsolete copy cannot remove a service managed from another location. An elevated setup reuses its privileges. Interactive setup can request UAC. Unelevated silent installs and removals skip machine service operations, so run unattended deployments elevated. Declining elevation leaves local features available.
+
+Inno records the installed directory and attempted app release for the current user. After a whole-app ZIP update, the first use of indexing checks the managed service and attempts an applicable update once. Release identity suppresses repeated prompts. Service versions determine upgrade order. Portable copies and development hosts do not install automatically. Index maintenance provides repair, rebuild and snapshot cleanup. Running indexes can recreate snapshots after changes.
+
+| Search | Automatic sizes | Background work |
+| --- | --- | --- |
+| Off | Off | Release this client's demand and enter standby after the last client leaves |
+| On | Off | File names and live search updates |
+| Off | On | Journal cursors and on-demand directory aggregates without file-name or application tables |
+| On | On | Shared volume state and a combined cold traversal on eligible ReFS drives |
+
+The service combines requests by pipe client process. Sessions refresh roughly every six seconds and expire after twenty seconds without a heartbeat. If the service is unavailable, elevated processes can index locally. Standard accounts fall back to user-folder search and recursive sizing. A size-only client does not wake a legacy search service.
+
+`tests/windows-index-installer.ps1` compiles the Inno hooks and runs an isolated setup with a log in place of the elevated helper. To verify real drives, use an elevated shell with an NTFS temporary directory and set `VELOFILES_REFS_TEST_DIR` to an existing writable ReFS directory. This test only uses disposable data and isolated pipes.
+
+```powershell
+cargo-fast test --release --locked --offline --manifest-path ext/quick-search/Cargo.toml --features service-tests --bin VeloFilesIndexService service_app::maintenance_tests::sessions::live_modes -- --exact --ignored --nocapture
+```
+
 ### Index service releases
 
 The client and service share [`BUNDLED_SERVICE_VERSION`](../ext/quick-search/src/service_ipc.rs), starting at `1.0.0`. Bump it when a release needs to replace the installed service. Rebuild the service and app from the same source. Leave it unchanged for UI or app version changes. The client compares file contents only for a connected legacy service without a usable version.
 
-Setup backs up the old image, keeps the Windows service registration and checks that the replacement is running and reports the expected version over the pipe. Index construction can finish later. On failure, setup attempts to restore the old image and running state. Run `cargo test --manifest-path ext/quick-search/Cargo.toml` and `nsh test tests/indexService.test.tsx` to exercise these paths with temporary files and simulated services.
+Setup backs up the old image, keeps the Windows service registration and checks that the replacement is running and reports the expected version over the pipe. Index construction can finish later. On failure, setup attempts to restore the old image and running state. Run `cargo-fast test --manifest-path ext/quick-search/Cargo.toml` and `nsh test tests/indexService.test.tsx` to exercise these paths with temporary files and simulated services.
 
 ### Upgrading an existing checkout from NSH 0.11.1
 
@@ -74,7 +95,7 @@ cargo-fast test --release --locked --offline --manifest-path ext/quick-search/Ca
 
 Global search and automatic folder sizes have independent switches. Enabling search alone does not collect sizes. Turning off automatic calculation cancels only the pane's automatic job. A manual calculation always rescans.
 
-When both switches are on and the search index is ready, foreground panes request a background read of journaled NTFS volumes. The service or elevated process uses `FSCTL_QUERY_FILE_LAYOUT` to sum logical bytes in unnamed data streams by parent file ID. The first successful read saves directory relationships and direct totals for later sessions. Search alone never starts the reader.
+When automatic sizes are enabled and a volume journal is ready, foreground panes request a background read of journaled NTFS volumes. The service or elevated process uses `FSCTL_QUERY_FILE_LAYOUT` to sum logical bytes in unnamed data streams by parent file ID. The first successful read saves directory relationships and direct totals for later sessions. Search alone never starts the reader.
 
 On local ReFS volumes with a readable USN V3 journal, a cold scan with both switches enabled and no snapshot builds the name index and directory totals in one parallel walk. It enumerates entries with `FileIdExtdDirectoryInfo` and checks lengths and link counts with `OpenFileById`. Search exclusions such as `.git` still count toward sizes. The service keeps `ReadDirectoryChangesW` for search and a separate USN V3 cursor for sizes. Search alone uses the standard walk. Enabling sizes later restores or builds the table in the background.
 
@@ -130,7 +151,7 @@ cargo test --manifest-path ext/explorer-fs/Cargo.toml
 cargo test --manifest-path ext/file-preview/Cargo.toml
 cargo test --locked --manifest-path ext/plugin-host/Cargo.toml -- --test-threads=1
 cargo test --manifest-path ext/os-shell/Cargo.toml
-cargo test --manifest-path ext/quick-search/Cargo.toml
+cargo-fast test --manifest-path ext/quick-search/Cargo.toml
 
 # TSX unit tests (one suite per invocation)
 nsh test src/archivePath.test.tsx

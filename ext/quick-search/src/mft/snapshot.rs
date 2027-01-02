@@ -151,6 +151,11 @@ pub(super) fn directory() -> Option<PathBuf> {
 pub(crate) fn cache_dir(component: &str) -> Option<PathBuf> {
     #[cfg(feature = "service-tests")]
     if let Some(dir) = super::fixtures::FIXTURE_DIR.get() {
+        if component == "SearchIndex"
+            && let Some(other) = super::fixtures::SEARCH_FIXTURE_DIR.get()
+        {
+            return Some(other.clone());
+        }
         return Some(dir.clone());
     }
     let raw =
@@ -284,6 +289,8 @@ pub(crate) fn atomic_write(
     write: impl FnOnce(&mut File) -> Option<()>,
 ) -> Option<()> {
     static SEQ: AtomicU64 = AtomicU64::new(0);
+    let publish = &crate::index_cache::PUBLISH;
+    let generation = *publish.lock().unwrap_or_else(|e| e.into_inner());
     if !active() {
         return None;
     }
@@ -295,7 +302,8 @@ pub(crate) fn atomic_write(
     let mut file = File::create_new(&tmp).ok()?;
     let written = write(&mut file).is_some() && file.sync_all().is_ok();
     drop(file);
-    if written && active() && fs::rename(&tmp, path).is_ok() {
+    let guard = publish.lock().unwrap_or_else(|e| e.into_inner());
+    if *guard == generation && written && active() && fs::rename(&tmp, path).is_ok() {
         return Some(());
     }
     let _ = fs::remove_file(tmp);

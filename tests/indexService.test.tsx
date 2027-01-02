@@ -62,6 +62,7 @@ test("service update awaits the helper, reports rollback and lets the user retry
     modules: {
       "quick-search": {
         "QuickSearch.status": () => { throw new Error("Unexpected synchronous probe"); },
+        "QuickSearch.indexCacheBytes": () => 0,
         "QuickSearch.statusAsync": () => { probes++; return Promise.resolve(snap); },
         "QuickSearch.installService": () => {
           attempts++;
@@ -77,28 +78,32 @@ test("service update awaits the helper, reports rollback and lets the user retry
   await app.waitFor("App.tsx");
   await app.press("label:Settings");
   await app.press("id:settings-nav-launcher");
-  await app.waitFor("id:settings-update-service-btn");
+  expect(app.shows("id:index-repair")).toBe(false);
+  await app.press("id:index-advanced");
+  await app.waitFor("id:index-repair");
   expect(probes > 0).toBe(true);
-  await app.press("id:settings-update-service-btn");
+  await app.press("id:index-repair");
   expect(attempts).toBe(1);
-  expect(app.accessibility("id:settings-update-service-btn")?.disabled).toBe(true);
+  expect(app.accessibility("id:index-repair")?.disabled).toBe(true);
   rejectSetup(new Error("Index service update failed. The previous version was restored. (exit 18)"));
   await app.waitFor("Index service update failed. The previous version was restored.");
-  await app.waitUntil(() => app.accessibility("id:settings-update-service-btn")?.disabled === false);
-  await app.press("id:settings-update-service-btn");
-  await app.waitFor("id:settings-update-service-btn", { state: "gone" });
+  await app.waitUntil(() => app.accessibility("id:index-repair")?.disabled === false);
+  await app.press("id:index-repair");
+  await app.waitUntil(() => attempts === 2);
   expect(attempts).toBe(2);
   await app.waitFor("Background index service updated and running.");
   snap = { ...snap, state: "ready" };
   await app.waitFor("Service Active");
 });
 
-test("install and uninstall refresh asynchronously and restore the local index", async () => {
+test("portable launch does not elevate, repair is explicit and cache clearing requires confirmation", async () => {
   const local = {
     ...connected, mode: "fallback", serviceInstalled: false, serviceConnected: false,
     serviceUpdateAvailable: false, usnWatching: false,
   };
   let snap = local;
+  let repairs = 0;
+  let cleared = 0;
   let starts = 0;
   let probes = 0;
   const app = await open(APP_ENTRY, {
@@ -107,24 +112,38 @@ test("install and uninstall refresh asynchronously and restore the local index",
       "quick-search": {
         "QuickSearch.statusAsync": () => { probes++; return snap; },
         "QuickSearch.startIndex": () => { starts++; return local; },
+        "QuickSearch.indexCacheBytes": (clear: boolean) => {
+          if (clear) cleared++;
+          return clear ? 0 : 123;
+        },
         "QuickSearch.installService": () => {
+          repairs++;
+          if (repairs === 1) throw new Error("Index service operation cancelled.");
           snap = { ...connected, serviceUpdateAvailable: false };
         },
-        "QuickSearch.uninstallService": () => { snap = local; },
       },
     },
   });
   await app.waitFor("App.tsx");
   await app.press("label:Settings");
   await app.press("id:settings-nav-launcher");
-  await app.waitFor("label:Install background NTFS index service");
-  expect(probes > 0).toBe(true);
-  await app.press("label:Install background NTFS index service");
+  expect(repairs).toBe(0);
+  expect(app.shows("label:Install background NTFS index service")).toBe(false);
+  await app.press("id:index-advanced");
+  await app.waitFor("Index cache · 123 B");
+  await app.press("id:index-clear");
+  await app.waitFor("id:index-confirm");
+  expect(cleared).toBe(0);
+  await app.press("id:index-confirm");
+  await app.waitFor("Index cache · 0 B");
+  expect(cleared).toBe(1);
+  await app.press("id:index-repair");
+  await app.waitFor("Index service operation cancelled.");
+  await app.press("id:index-repair");
   await app.waitFor("Service Active");
+  expect(probes > 0).toBe(true);
+  expect(repairs).toBe(2);
   expect(starts).toBe(0);
-  await app.press("label:Uninstall background NTFS index service");
-  await app.waitFor("label:Install background NTFS index service");
-  expect(starts).toBe(1);
 });
 
 test("disabling search discards an old status request without restarting indexing", async () => {
@@ -145,7 +164,7 @@ test("disabling search discards an old status request without restarting indexin
   await app.press("label:Settings");
   await app.press("id:settings-nav-launcher");
   await app.press("label:Enable Quick Launcher and Search");
-  await app.waitFor("label:Install background NTFS index service", { state: "gone" });
+  await app.waitFor("id:index-advanced");
   resolveProbe({ ...connected, state: "idle", mode: "idle" });
   await app.wait(50);
   expect(starts).toBe(0);
@@ -154,6 +173,7 @@ test("disabling search discards an old status request without restarting indexin
 test("automatic folder sizes work independently when global search is disabled", async () => {
   const root = FileSystem.createDir(FileSystem.currentDir() + "\\.nsh", "sizes-local-" + Date.now());
   let reads = 0;
+  const modes: string[] = [];
   try {
     const dir = FileSystem.createDir(root, "local-child");
     FileSystem.writeTextFile(FileSystem.createDir(dir, "deep") + "\\example.txt", "12345678901");
@@ -162,11 +182,15 @@ test("automatic folder sizes work independently when global search is disabled",
       modules: {
         "quick-search": {
           "QuickSearch.statusAsync": () => ({ ...connected, serviceUpdateAvailable: false }),
-          "QuickSearch.stopIndex": null,
-          "QuickSearch.folderSizeChanges": () => {
+          "QuickSearch.configureIndex": (search: boolean, sizes: boolean) => { modes.push(String(search) + "/" + String(sizes)); },
+          "QuickSearch.folderSizeChanges": (_drive: string, from: string) => {
             reads++;
-            return { cursor: "", reset: false, keys: [], subtrees: [] };
+            return { cursor: "sizes", reset: !from, keys: [], subtrees: [], mftReady: true };
           },
+          "QuickSearch.folderSizeBatch": (_drive: string, paths: string[]) => ({
+            totals: paths.filter(p => p === dir).map(path => ({ path, bytes: 211, fileCount: 1 })),
+            deferred: [], checks: 1, rechecked: 0, denied: 0, unavailable: 0, checkMs: 1,
+          }),
         },
       },
     });
@@ -188,8 +212,11 @@ test("automatic folder sizes work independently when global search is disabled",
     await app.waitFor("Auto-calculate folder sizes");
     await app.press("label:Auto-calculate folder sizes");
     await enterFolder(app, root);
-    await app.waitFor("11 B");
-    expect(reads).toBe(0);
+    await app.waitFor("211 B");
+    expect(reads > 0).toBe(true);
+    expect(modes.includes("true/false")).toBe(true);
+    expect(modes.includes("false/false")).toBe(true);
+    expect(modes[modes.length - 1]).toBe("false/true");
   } finally {
     FileSystem.deleteEntries([root]);
   }
@@ -217,7 +244,7 @@ test("ready MFT totals retry deferred paths and scan only missing subtrees", asy
       modules: {
         "quick-search": {
           "QuickSearch.statusAsync": () => ({ ...connected, serviceUpdateAvailable: false }),
-          "QuickSearch.setFolderSizeHint": (enabled: boolean) => { hints.push(enabled); },
+          "QuickSearch.configureIndex": (_search: boolean, enabled: boolean) => { hints.push(enabled); },
           "QuickSearch.folderSizeChanges": (_drive: string, cursor: string) => ({
             cursor: "layout", reset: !cursor, keys: [], subtrees: [], mftReady: true,
           }),

@@ -129,6 +129,13 @@ pub fn volume_changes(volumes: &mut [VolumeIndex], root: &str, cursor: &str) -> 
         return Default::default();
     };
     #[cfg(windows)]
+    if vol.sizes_only
+        && !vol.size_changes.active()
+        && crate::search_snapshot::refresh_cursor(vol).is_none()
+    {
+        return Default::default();
+    }
+    #[cfg(windows)]
     if vol.refs_serial.is_some()
         && !vol.size_changes.active()
         && crate::mft::refs::poll(vol).is_none()

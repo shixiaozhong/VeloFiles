@@ -63,6 +63,17 @@ pub const LEGACY_SERVICE_NAME: &str = "NshIndexService";
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(tag = "cmd", rename_all = "snake_case")]
 pub enum PipeRequest {
+    /// An older service will reject this command, never waking a full
+    /// search index for a client that wants only directory totals.
+    Session {
+        search: bool,
+        folder_sizes: bool,
+        idle: bool,
+    },
+    Inspect,
+    Ping,
+    ClearCache,
+    ResetSizes,
     RefsFolderSizeTotals {
         #[serde(default)]
         extended: bool,
@@ -124,6 +135,9 @@ pub struct PipeHit {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum PipeResponse {
+    Cache {
+        bytes: u64,
+    },
     RefsFolderSizeTotals {
         #[serde(flatten)]
         batch: crate::mft::Checked<[u8; 16]>,
@@ -635,7 +649,15 @@ pub fn is_service_update_available(service_connected: bool, running_version: Opt
     }
 }
 
+#[cfg(windows)]
+#[path = "managed_setup.rs"]
+pub(crate) mod managed;
+
 pub fn install_service() -> Result<(), String> {
+    #[cfg(windows)]
+    if managed::installed_copy() {
+        return run_setup("--install-managed");
+    }
     run_setup("--install")
 }
 

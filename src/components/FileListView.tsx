@@ -11,7 +11,6 @@ import {
   activePane,
   activeTabId,
   autoCalculateFolderSizes,
-  quickSearchEnabled,
   indexStatus,
   refreshIndexedFolderSizes,
   prepareIndexedFolderSizes,
@@ -515,7 +514,7 @@ export function FileListView(props: {
 
   // Optionally auto-calculate uncached folder sizes in the active folder.
   const canUseIndex = computed(() =>
-    autoCalculateFolderSizes() && quickSearchEnabled() &&
+    autoCalculateFolderSizes() &&
     indexStatus().state === "ready" && indexStatus().usnWatching,
   );
   effect(() => {

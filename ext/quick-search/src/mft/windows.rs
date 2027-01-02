@@ -179,6 +179,26 @@ fn list_by_id(hint: &File, serial: u32, id: u64) -> Option<File> {
     (directory(&file) == Some((serial, id))).then_some(file)
 }
 
+/// Size-only sessions do not retain a directory-name index. Resolve a
+/// changed parent once per journal drain using its full sequence number.
+pub(crate) fn changed_parent(hint: &File, root: &str, id: u64) -> Option<String> {
+    let file = by_id(hint, id, FILE_READ_ATTRIBUTES.0)?;
+    if directory(&file)?.1 != id {
+        return None;
+    }
+    let mut buf = [0u16; 1024];
+    let n = unsafe { GetFinalPathNameByHandleW(handle(&file), &mut buf, FILE_NAME_NORMALIZED) }
+        as usize;
+    if n == 0 || n >= buf.len() {
+        return None;
+    }
+    let path = String::from_utf16(&buf[..n]).ok()?;
+    let path = path.strip_prefix(r"\\?\")?;
+    path.get(..root.len())?
+        .eq_ignore_ascii_case(root)
+        .then(|| path.to_owned())
+}
+
 pub(super) fn access(root: &str, serial: u32) -> Option<impl Fn(u64) -> bool + Sync> {
     let hint = root_handle(root)?;
     if directory(&hint)?.0 != serial {

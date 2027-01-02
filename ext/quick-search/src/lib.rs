@@ -12,6 +12,8 @@ mod calc;
 mod elevation;
 mod fallback;
 mod index;
+#[cfg(windows)]
+mod index_cache;
 mod matcher;
 mod mft;
 mod ntfs;
@@ -34,6 +36,8 @@ pub use types::{
 #[doc(hidden)]
 pub mod svc_runtime {
     pub use crate::index::search_volumes_raw;
+    #[cfg(windows)]
+    pub use crate::index_cache::{manage_cache, reset_size_cache};
     pub use crate::matcher::parse_query;
     pub use crate::mft::Checked;
     #[cfg(all(windows, feature = "service-tests"))]
@@ -49,10 +53,12 @@ pub mod svc_runtime {
     pub use crate::ntfs::{
         FixedDrive, list_fixed_drives, poll_usn_updates, scan_fixed_volume, watch_non_ntfs_volume,
     };
+    #[cfg(windows)]
+    pub use crate::search_snapshot::size_volumes;
     pub use crate::service_ipc::{
         BUNDLED_SERVICE_VERSION, LEGACY_SERVICE_NAME, PIPE_NAME, PipeHit, PipeRequest,
         PipeResponse, SERVICE_DISPLAY_NAME, SERVICE_NAME, SetupFailure, installed_service_exe_path,
-        legacy_service_exe_path, send_request,
+        legacy_service_exe_path, parse_semver_tuple, send_request,
     };
     pub use crate::size_changes::volume_changes;
     pub use crate::volume::VolumeIndex;
@@ -70,6 +76,11 @@ pub struct QuickSearch;
 
 #[module]
 impl QuickSearch {
+    /// Set independent search and automatic size preferences for all windows.
+    pub fn configure_index(search: bool, folder_sizes: bool) {
+        index::configure(search, folder_sizes);
+    }
+
     /// Only affects the next cold scan. Never starts a service or a job.
     pub fn set_folder_size_hint(enabled: bool) {
         index::FOLDER_SIZES.store(enabled, std::sync::atomic::Ordering::Release);
@@ -127,6 +138,21 @@ impl QuickSearch {
     /// Administrator elevation status, and file/app counts.
     pub fn status() -> IndexStatus {
         index::status()
+    }
+
+    /// Return snapshot bytes, optionally removing only persisted copies.
+    pub async fn index_cache_bytes(clear: bool) -> Result<f64, String> {
+        #[cfg(windows)]
+        {
+            blocking(move || index::cache_bytes(clear))
+                .await
+                .map_err(|e| e.to_string())?
+        }
+        #[cfg(not(windows))]
+        {
+            let _ = clear;
+            Ok(0.0)
+        }
     }
 
     /// Asynchronously probes the background index service and returns current indexing status

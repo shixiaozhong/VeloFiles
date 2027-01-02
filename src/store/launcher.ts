@@ -1,5 +1,6 @@
 // Listary-style Quick Launcher & ultra-fast NTFS MFT file search store.
 import { captureActionOrigin, showNotice as showToast } from "./actionsCore";
+import { clearFolderSizeCache } from "./folderSizes";
 import { registerTask, type BackgroundTask } from "./backgroundTasks";
 import { batch, Clipboard, computed, signal, Storage } from "nsh";
 import { GlobalShortcut, isAvailable as desktopAvailable, Window } from "nsh/desktop";
@@ -71,7 +72,6 @@ const idleStatus: IndexStatus = {
   indexedApps: 0, indexedVolumes: [], scanMs: 0, usnWatching: false,
 };
 const _indexStatus = signal<IndexStatus>(idleStatus);
-const _serviceUpdateDismissed = signal(false);
 const _serviceUpdating = signal(false);
 const _indexVersion = signal(0);
 const _launcherFocusSeq = signal(0);
@@ -185,20 +185,22 @@ function stopStatusPoller() {
 
 // Keep a low-frequency watch while a service is installed. Use one outstanding
 // probe at a time, and discard results after a rebuild, setup or teardown.
+const needsIndex = () => quickSearchEnabled() || autoCalculateFolderSizes();
+
 function scheduleServiceRefresh() {
-  if (!quickSearchEnabled() || !_indexStatus().serviceInstalled) return;
+  if (!needsIndex() || !_indexStatus().serviceInstalled) return;
   refreshTimer = setTimeout(refreshIndexStatus, 10_000);
 }
 
 async function refreshIndexStatus(afterSetup = false) {
-  if (refreshInFlight || indexMonitor || (!afterSetup && (_serviceUpdating() || !quickSearchEnabled()))) return;
+  if (refreshInFlight || indexMonitor || (!afterSetup && (_serviceUpdating() || !needsIndex()))) return;
   stopStatusPoller();
   const generation = statusGeneration;
   refreshInFlight = true;
   try {
     const next = await QuickSearch.statusAsync();
     if (generation !== statusGeneration) return;
-    if (!quickSearchEnabled()) {
+    if (!needsIndex()) {
       _indexStatus.set({ ...idleStatus, serviceInstalled: next.serviceInstalled });
       return;
     }
@@ -381,11 +383,19 @@ void Storage.getItem(MRU_STORAGE_KEY)
   .catch(() => {});
 
 let lifecycleSyncGen = 0;
+let previousMode = -1;
 
 /** Synchronizes background index & optional global hotkey with current user preferences. */
 export function syncQuickSearchLifecycle() {
   const enabled = quickSearchEnabled();
-  QuickSearch.setFolderSizeHint(enabled && autoCalculateFolderSizes());
+  const sizes = autoCalculateFolderSizes();
+  const mode = (enabled ? 1 : 0) | (sizes ? 2 : 0);
+  const changed = previousMode !== mode;
+  previousMode = mode;
+  if (changed) {
+    stopStatusPoller();
+    QuickSearch.configureIndex(enabled, sizes);
+  }
   const hkEnabled = globalHotkeyEnabled();
   const hkCombo = globalHotkeyCombo();
   const syncGen = ++lifecycleSyncGen;
@@ -395,7 +405,6 @@ export function syncQuickSearchLifecycle() {
     hotkeySyncEpoch += 1;
     unregisterActiveGlobalShortcut();
     cancelFileSearch();
-    QuickSearch.stopIndex();
     queueMicrotask(() => {
       if (syncGen !== lifecycleSyncGen) return;
       _launcherOpen.set(false);
@@ -403,6 +412,7 @@ export function syncQuickSearchLifecycle() {
       _asyncFileSearch.set(null);
       _globalHotkeyError.set(null);
       _indexStatus.set({ ...idleStatus, serviceInstalled: _indexStatus().serviceInstalled });
+      if (sizes) void refreshIndexStatus();
     });
     return;
   }
@@ -463,6 +473,7 @@ export function syncQuickSearchLifecycle() {
 /** Stops background pollers & releases global shortcuts when the root component unmounts. */
 export function cleanupQuickSearchTimers() {
   lifecycleSyncGen++;
+  previousMode = -1;
   serviceOperation++;
   _serviceUpdating.set(false);
   stopStatusPoller();
@@ -935,12 +946,8 @@ export const globalHotkeyError = (): string | null => {
   return err.message;
 };
 export const indexStatus = () => _indexStatus();
-export const serviceUpdateDismissed = () => _serviceUpdateDismissed();
 export const serviceUpdating = () => _serviceUpdating();
 
-export function dismissServiceUpdateBanner() {
-  _serviceUpdateDismissed.set(true);
-}
 export const launcherFocusSeq = () => _launcherFocusSeq();
 export const launcherAwaitingFirstFileResult = () =>
   _fileSearchPending() && _asyncFileSearch() === null;
@@ -1092,7 +1099,9 @@ export function activateLauncherItem(reveal = false) {
 }
 
 export function rebuildSearchIndex() {
-  if (!quickSearchEnabled() || _serviceUpdating()) return;
+  if (!needsIndex() || _serviceUpdating()) return;
+  if (autoCalculateFolderSizes()) clearFolderSizeCache();
+  _indexStatus.set({ ..._indexStatus(), state: "indexing", usnWatching: false });
   QuickSearch.startIndex([]);
   pollIndexUntilReady();
 }
@@ -1106,12 +1115,8 @@ export function relaunchAsAdminForNtfs() {
   }
 }
 
-export function installIndexService() {
-  void changeIndexService(true);
-}
-
-export function uninstallIndexService() {
-  void changeIndexService(false);
+export function repairIndexService() {
+  void changeIndexService();
 }
 
 function serviceError(message: string): string {
@@ -1133,10 +1138,10 @@ function serviceError(message: string): string {
   }
 }
 
-async function changeIndexService(install: boolean) {
+async function changeIndexService() {
   if (_serviceUpdating()) return;
   const operation = ++serviceOperation;
-  const upgrade = install && _indexStatus().serviceInstalled;
+  const upgrade = _indexStatus().serviceInstalled;
   const origin = captureActionOrigin();
   const notify = (message: string, error = false) => {
     if (_launcherOpen()) showNotice(message);
@@ -1145,17 +1150,10 @@ async function changeIndexService(install: boolean) {
   _serviceUpdating.set(true);
   stopStatusPoller();
   try {
-    notify(t(!install ? "launcher.uninstallingService"
-      : upgrade ? "launcher.updatingService" : "launcher.installingService"));
-    // The elevated helper verifies SCM + pipe readiness (or removal) before exiting.
-    // Building the index itself may take minutes and is tracked separately.
-    if (install) await QuickSearch.installService();
-    else await QuickSearch.uninstallService();
+    notify(t("launcher.repairing"));
+    await QuickSearch.installService();
     if (operation !== serviceOperation) return;
-    _serviceUpdateDismissed.set(false);
-    if (!install && quickSearchEnabled()) QuickSearch.startIndex([]);
-    notify(t(!install ? "launcher.removedService"
-      : upgrade ? "launcher.updatedService" : "launcher.installedService"));
+    notify(t(upgrade ? "launcher.updatedService" : "launcher.installedService"));
   } catch (err) {
     if (operation !== serviceOperation) return;
     logWarn("launcher", "Index service setup did not complete", err);

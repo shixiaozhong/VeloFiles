@@ -277,7 +277,7 @@ fn prepare(
     drive: &FixedDrive,
     sizes: bool,
     force: bool,
-    active: &dyn Fn() -> bool,
+    active: &(dyn Fn() -> bool + Sync),
 ) -> Result<Pending, String> {
     let checkpoint = Point::current(drive);
     let path = checkpoint.and_then(Point::path);
@@ -309,7 +309,7 @@ fn prepare(
     if !active() {
         return Err("Index generation cancelled".into());
     }
-    let v = ntfs::scan_with_sizes(drive, sizes)?;
+    let v = ntfs::scan_active(drive, sizes, active)?;
     let checkpoint = checkpoint
         .filter(|p| p.covers(v.journal_id, p.next) && v.next_usn >= p.next && v.unique_ids());
     if let (Some(point), Some(path)) = (checkpoint, path)
@@ -369,7 +369,7 @@ pub(crate) fn load_volumes(
                     if !active() {
                         return Err("Index generation cancelled".into());
                     }
-                    return ntfs::scan_with_sizes(drive, sizes);
+                    return ntfs::scan_active(drive, sizes, active);
                 }
                 if volume.refs_serial.is_some() && volume.size_changes.active() {
                     // A combined cold walk has an independent size cursor.
@@ -377,6 +377,35 @@ pub(crate) fn load_volumes(
                 }
             }
             Ok(volume)
+        })
+        .collect()
+}
+
+/// Metadata only. Opening a journal does not enumerate the MFT, walk a
+/// ReFS tree, load a name snapshot or construct pinyin and search tables.
+pub(crate) fn refresh_cursor(v: &mut VolumeIndex) -> Option<()> {
+    let drive = FixedDrive {
+        root: v.root.clone(),
+        is_ntfs: v.refs_serial.is_none(),
+    };
+    let point = Point::current(&drive)?;
+    v.next_usn = point.next;
+    v.journal_id = point.journal;
+    v.refs_serial = (!point.ntfs).then_some(point.serial);
+    Some(())
+}
+
+pub fn size_volumes(drives: &[FixedDrive]) -> Vec<VolumeIndex> {
+    drives
+        .iter()
+        .filter_map(|drive| {
+            let p = Point::current(drive)?;
+            let mut v = VolumeIndex::new(drive.root.clone());
+            v.sizes_only = true;
+            v.journal_id = p.journal;
+            v.next_usn = p.next;
+            v.refs_serial = (!p.ntfs).then_some(p.serial);
+            Some(v)
         })
         .collect()
 }
