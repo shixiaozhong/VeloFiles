@@ -628,7 +628,7 @@ fn start_generation(eng: &'static SearchEngine, include_drives: Vec<String>, ret
                     );
                     let results = ntfs::load_volumes(
                         &fixed_drives,
-                        FOLDER_SIZES.load(Ordering::Acquire),
+                        false, // Wait for a request for this drive before building sizes.
                         force,
                         &|| generation.load(Ordering::Acquire) == epoch,
                     );

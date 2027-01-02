@@ -14,6 +14,8 @@ import {
   indexStatus,
   refreshIndexedFolderSizes,
   prepareIndexedFolderSizes,
+  openSizeDrives,
+  tabs,
   folderSizeInvalidations,
   cancelAutomaticFolderSizes,
   calculateFolderSizes,
@@ -517,10 +519,26 @@ export function FileListView(props: {
     autoCalculateFolderSizes() &&
     indexStatus().state === "ready" && indexStatus().usnWatching,
   );
-  effect(() => {
-    if (canUseIndex() && lifecycle() !== "background") {
-      prepareIndexedFolderSizes(indexStatus().indexedVolumes);
+  // Both visible panes have priority over other tabs. A stable key keeps
+  // selection changes and status heartbeats from restarting the timers.
+  const sizeDrivePlan = computed(() => {
+    if (pane() !== "left" || !canUseIndex() || lifecycle() === "background") return "";
+    const active = activeTabId();
+    const visible: string[] = [];
+    const other: string[] = [];
+    for (const tab of tabs()) {
+      const paths = tab.id === active ? visible : other;
+      paths.push(tab.left.path);
+      if (tab.dualPane) paths.push(tab.right.path);
     }
+    const volumes = indexStatus().indexedVolumes;
+    return openSizeDrives(volumes, visible).join(",") + "|" + openSizeDrives(volumes, other).join(",");
+  });
+  effect(() => {
+    const plan = sizeDrivePlan();
+    if (!plan) return;
+    const [visible, other] = plan.split("|");
+    return prepareIndexedFolderSizes(visible.split(",").filter(Boolean), other.split(",").filter(Boolean));
   });
   let previousIndexMode = false;
   effect(() => {

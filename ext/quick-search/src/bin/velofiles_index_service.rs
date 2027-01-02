@@ -176,7 +176,7 @@ mod service_app {
             }
         }
 
-        fn wake_if_standby(&self, folder_sizes: bool) {
+        fn wake_if_standby(&self) {
             self.touch_activity();
             if self.is_standby.load(Ordering::Acquire) {
                 let needs_wake = {
@@ -184,7 +184,7 @@ mod service_app {
                     guard.state == "standby"
                 };
                 if needs_wake {
-                    self.trigger_scan(Vec::new(), folder_sizes, false, true);
+                    self.trigger_scan(Vec::new(), false, true);
                 }
             }
         }
@@ -220,13 +220,7 @@ mod service_app {
             );
         }
 
-        fn trigger_scan(
-            &self,
-            include_drives: Vec<String>,
-            folder_sizes: bool,
-            force: bool,
-            search: bool,
-        ) {
+        fn trigger_scan(&self, include_drives: Vec<String>, force: bool, search: bool) {
             #[cfg(all(test, feature = "service-tests"))]
             let include_drives = self.test_drives.get().cloned().unwrap_or(include_drives);
             let want_sizes = Arc::clone(&self.want_sizes);
@@ -271,7 +265,7 @@ mod service_app {
                     } else {
                         quick_search::svc_runtime::load_volumes(
                             &drives,
-                            folder_sizes,
+                            false, // Size tables are requested per drive, even on a cold ReFS scan.
                             force,
                             &|| {
                                 epoch.load(Ordering::Acquire) == my_epoch
@@ -529,12 +523,9 @@ mod service_app {
                     );
                     self.status_reply()
                 }
-                PipeRequest::Rebuild {
-                    include_drives,
-                    folder_sizes,
-                } => {
+                PipeRequest::Rebuild { include_drives, .. } => {
                     self.touch_search_activity();
-                    self.trigger_scan(include_drives, folder_sizes, true, true);
+                    self.trigger_scan(include_drives, true, true);
                     PipeResponse::Ack {
                         message: "Rebuild triggered".to_owned(),
                     }
@@ -575,7 +566,7 @@ mod service_app {
                         };
                     }
                     self.touch_search_activity();
-                    self.wake_if_standby(false);
+                    self.wake_if_standby();
                     self.sync_usn_if_stale(250);
                     let started = Instant::now();
                     let (hits, queue_ms, total_indexed) = self.visible_hits(
@@ -898,11 +889,14 @@ fn main() {
         if let [arg] = args.as_slice()
             && matches!(
                 arg.as_str(),
-                "--install" | "--uninstall" | "--install-managed" | "--uninstall-managed"
+                "--install"
+                    | "--uninstall"
+                    | "--install-managed"
+                    | "--update-managed"
+                    | "--uninstall-managed"
             )
         {
-            if let Err(reason) = setup::run(arg.starts_with("--install"), arg.ends_with("-managed"))
-            {
+            if let Err(reason) = setup::run(arg) {
                 eprintln!("Index service setup failed: {reason:?}");
                 std::process::exit(reason as i32);
             }

@@ -287,16 +287,20 @@ pub(crate) fn rebuild(
     if let Some(path) = now.path().filter(|_| v.unique_ids()) {
         let _ = save(&path, &v, now, v.next_usn, active);
     }
-    #[cfg(feature = "service-tests")]
-    eprintln!("{} replaying snapshot tail", drive.root);
-    let end = Point::current(drive).filter(|p| p.serial == start.serial)?;
-    catch_up(&mut v, end, active)?;
     Some((v, start.serial))
 }
 
 // Include changes between the worker's last replay and publication (in
 // particular, ReFS notifications suppressed while the slot was empty).
-pub(crate) fn finish_recovery(drive: &FixedDrive, v: &mut VolumeIndex, serial: u64) -> Option<()> {
+pub(crate) fn finish_recovery(
+    drive: &FixedDrive,
+    v: &mut VolumeIndex,
+    serial: u64,
+    active: &dyn Fn() -> bool,
+) -> Option<()> {
+    if !active() {
+        return None;
+    }
     let now = Point::current(drive).filter(|p| p.serial == serial)?;
     if v.sizes_only {
         if !now.covers(v.journal_id, v.next_usn) {
@@ -304,7 +308,7 @@ pub(crate) fn finish_recovery(drive: &FixedDrive, v: &mut VolumeIndex, serial: u
         }
         v.next_usn = now.next;
     } else {
-        catch_up(v, now, &|| true)?;
+        catch_up(v, now, active)?;
     }
     Some(())
 }

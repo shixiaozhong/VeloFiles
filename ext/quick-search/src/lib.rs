@@ -63,6 +63,8 @@ pub mod svc_runtime {
     pub use crate::search_snapshot::FAIL_INITIAL_SCAN;
     #[cfg(windows)]
     pub use crate::search_snapshot::size_volumes;
+    #[cfg(windows)]
+    pub use crate::service_ipc::owns_service;
     pub use crate::service_ipc::{
         BUNDLED_SERVICE_VERSION, LEGACY_SERVICE_NAME, PIPE_NAME, PipeHit, PipeRequest,
         PipeResponse, SERVICE_DISPLAY_NAME, SERVICE_NAME, SetupFailure, installed_service_exe_path,

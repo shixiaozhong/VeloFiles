@@ -102,7 +102,7 @@ impl SharedService {
             && self.corpus.read().unwrap_or_else(|e| e.into_inner()).state == "error";
         if retry || old.search != next.search || self.is_standby.load(Ordering::Acquire) {
             sessions.next_retry_ms = now.saturating_add(30_000);
-            self.trigger_scan(Vec::new(), next.sizes, false, next.search);
+            self.trigger_scan(Vec::new(), false, next.search);
         } else if (old.sizes && !next.sizes)
             || self
                 .corpus

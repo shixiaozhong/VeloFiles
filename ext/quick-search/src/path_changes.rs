@@ -105,9 +105,8 @@ pub fn spawn_path_watcher<T: Send + Sync + 'static>(
             let publish = |batch: Option<Batch>| {
                 let mut guard = corpus.write().unwrap_or_else(|e| e.into_inner());
                 if current(&guard)
-                    && let Some(v) = volumes(&mut guard)
-                        .iter_mut()
-                        .find(|v| !v.is_resyncing() && v.root == root)
+                    && let Some(v) = volumes(&mut guard).iter_mut().find(|v| v.root == root)
+                    && !v.defer_path_update()
                 {
                     match batch {
                         Some(batch) => batch.apply(v),

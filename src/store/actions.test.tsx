@@ -62,6 +62,7 @@ import {
   clearFolderSizeCache,
   cleanupFolderSizeJobs,
   takeSizePage,
+  openSizeDrives,
   folderSizeFor,
   invalidateFolderSizesForPaths,
 } from "./folderSizes";
@@ -1268,4 +1269,12 @@ test("folder size pages follow a moved viewport without duplicating queued paths
   expect([...takeSizePage(paths, ["e", "d"], 1).keys()]).toEqual(["d"]);
   expect([...takeSizePage(paths, [], 256).keys()]).toEqual(["b", "c"]);
   expect(paths.size).toBe(0);
+});
+
+test("size prewarming includes each open indexed drive once in pane order", () => {
+  const indexed = ["C:", "D:\\", "E:\\", "F:\\"];
+  expect(openSizeDrives(indexed, ["F:\\repos", "c:/work", "f:\\cache", "Z:\\", "\\\\server\\share"]))
+    .toEqual(["f:\\", "c:\\"]);
+  expect(openSizeDrives(indexed, ["home:", "D:\\data"])).toEqual(["d:\\"]);
+  expect(openSizeDrives(indexed, [])).toEqual([]);
 });

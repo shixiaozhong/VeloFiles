@@ -9,6 +9,18 @@ mod aggregate;
 #[cfg(windows)]
 pub(crate) mod refs;
 
+// NTFS enumeration and ReFS traversal are both I/O heavy. Queue only
+// workers, never callers holding a volume or service lock.
+#[cfg(windows)]
+fn load_one_at_a_time<T>(active: impl Fn() -> bool, load: impl FnOnce() -> Option<T>) -> Option<T> {
+    static SLOT: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    let _permit = SLOT.lock().unwrap_or_else(|e| e.into_inner());
+    if !active() {
+        return None;
+    }
+    load()
+}
+
 pub trait Key: Copy + Ord + std::hash::Hash + Default + Send + Sync + 'static {}
 impl Key for u64 {}
 impl Key for [u8; 16] {}
@@ -177,7 +189,9 @@ impl<I: Backend<S>, S: Copy + Send + Sync + 'static> State<I, S> {
                     .name("folder-size-layout".into())
                     .spawn(move || {
                         windows::background();
-                        let snapshot = I::load(&root, journal, next, &|| weak.strong_count() != 0);
+                        let active = || weak.strong_count() != 0;
+                        let snapshot =
+                            load_one_at_a_time(active, || I::load(&root, journal, next, &active));
                         if let Some(slot) = weak.upgrade() {
                             let _ = slot.set(snapshot.map(|t| Arc::new(RwLock::new(t))));
                         }
@@ -586,4 +600,30 @@ pub mod fixtures {
     pub fn release_fixture_layout(vol: &mut VolumeIndex) {
         vol.size_changes = Default::default();
     }
+}
+
+#[cfg(all(test, windows))]
+#[test]
+fn size_table_loads_are_serialized_and_cancelled_waiters_skip_io() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    let running = AtomicUsize::new(0);
+    std::thread::scope(|s| {
+        for _ in 0..3 {
+            s.spawn(|| {
+                load_one_at_a_time(
+                    || true,
+                    || {
+                        assert_eq!(running.fetch_add(1, Ordering::SeqCst), 0);
+                        std::thread::sleep(Duration::from_millis(10));
+                        running.fetch_sub(1, Ordering::SeqCst);
+                        Some(())
+                    },
+                )
+            });
+        }
+    });
+    assert_eq!(
+        load_one_at_a_time::<()>(|| false, || panic!("cancelled")),
+        None
+    );
 }

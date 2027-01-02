@@ -71,7 +71,7 @@ fn upgrade() -> Option<()> {
     }
     let asset = service_asset(std::env::current_exe().ok()?.parent()?);
     let installed = installed_service_exe_path();
-    if !asset.is_file() || !installed.with_extension("owner").is_file() {
+    if !asset.is_file() || !owns_service(&installed, &asset) {
         return None;
     }
     let (version, compatible) = match send_request(&PipeRequest::Ping).ok()? {
@@ -122,7 +122,7 @@ fn upgrade() -> Option<()> {
     }
     .ok()
     .ok()?;
-    run_setup("--install-managed").ok()
+    run_setup("--update-managed").ok()
 }
 
 pub(crate) fn schedule() {

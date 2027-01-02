@@ -616,3 +616,70 @@ for (const launcher of [false, true]) {
     expect(app.value(input)).toBe(query);
   });
 }
+
+test("incomplete scans stay retryable and unopened volumes are not warmed", async () => {
+  const root = FileSystem.createDir(FileSystem.currentDir() + "\\.nsh", "partial-" + Date.now());
+  try {
+    const partial = FileSystem.createDir(root, "some-readable");
+    const denied = FileSystem.createDir(root, "none-readable");
+    const empty = FileSystem.createDir(root, "empty-folder");
+    const drive = root.slice(0, 3).toLowerCase();
+    const unused = drive === "z:\\" ? "y:\\" : "z:\\";
+    const reads = new Set<string>();
+    const jobs = new Map<number, string[]>();
+    let accessible = false;
+    const start = (paths: string[]) => {
+      const id = FileSystem.startFolderSizeJob(paths);
+      jobs.set(id, paths);
+      return id;
+    };
+    const app = await open(APP_ENTRY, {
+      ...DESKTOP,
+      storage: { "explorer.prefs.v1": JSON.stringify({ autoCalculateFolderSizes: true }) },
+      modules: {
+        "quick-search": {
+          "QuickSearch.statusAsync": () => ({
+            ...connected, serviceUpdateAvailable: false, indexedVolumes: [unused, drive],
+          }),
+          "QuickSearch.folderSizeChanges": (volume: string, cursor: string) => {
+            reads.add(volume.toLowerCase());
+            return { cursor: "scan", reset: !cursor, keys: [], subtrees: [], mftReady: false };
+          },
+        },
+        "explorer-fs": {
+          "FileSystem.startFolderSizeJob": start,
+          "FileSystem.startIndexedFolderSizeJob": start,
+          "FileSystem.pollFolderSizeJob": (id: number) => {
+            const paths = jobs.get(id) ?? [];
+            const newlyCompleted = paths.map(path => ({
+              path, bytes: path === partial ? (accessible ? 49 : 17) : 0,
+              fileCount: path === partial ? 1 : 0,
+              incomplete: !accessible && (path === partial || path === denied),
+            }));
+            return { jobId: id, totalFolders: paths.length, completedFolders: paths.length,
+              newlyCompleted, cancelled: false, done: true };
+          },
+        },
+      },
+    });
+    await app.waitFor("App.tsx");
+    await enterFolder(app, root);
+    await app.waitFor("label:some-readable");
+    await app.waitFor("0 B");
+    await app.waitUntil(() => app.texts().filter(text => text === "—").length === 2);
+    expect(app.texts().some(text => text.includes("17 B"))).toBe(false);
+    await app.press("label:some-readable");
+    await app.waitFor("1 selected (—)");
+    await app.waitUntil(() => reads.has(drive));
+    expect(reads.has(unused)).toBe(false);
+    accessible = true;
+    await enterFolder(app, empty);
+    await app.waitFor("label:some-readable", { state: "gone" });
+    await enterFolder(app, root);
+    await app.waitFor("49 B");
+    await app.waitFor("—", { state: "gone" });
+    expect(reads.has(unused)).toBe(false);
+  } finally {
+    FileSystem.deleteEntries([root]);
+  }
+});

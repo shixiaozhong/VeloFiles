@@ -13,6 +13,13 @@ export interface CachedFolderSize {
 const MAX_CACHE_ENTRIES = 2000;
 
 const sizeCache = new Map<string, CachedFolderSize>();
+// Track only the paths for invalidation and to avoid an immediate retry.
+// Partial counts and bytes must never be displayed, sorted or reused.
+const incompleteKeys = new Set<string>();
+
+function forgetDisplayed(key: string) {
+  return sizeCache.delete(key) || incompleteKeys.delete(key);
+}
 const _folderSizesVersion = signal(0);
 // Notify all mounted panes of journal evictions, independently of result writes.
 const invalidations = signal(0);
@@ -56,15 +63,15 @@ function parentKeyOf(key: string): string | null {
   return key.slice(0, idx);
 }
 
-function setCacheEntry(key: string, entry: CachedFolderSize) {
-  if (sizeCache.has(key)) {
-    sizeCache.delete(key);
-  }
-  sizeCache.set(key, entry);
-  while (sizeCache.size > MAX_CACHE_ENTRIES) {
-    const oldest = sizeCache.keys().next().value;
+function setCacheEntry(key: string, entry: CachedFolderSize | null) {
+  forgetDisplayed(key);
+  if (entry) sizeCache.set(key, entry);
+  else incompleteKeys.add(key);
+  const store = entry ? sizeCache : incompleteKeys;
+  while (store.size > MAX_CACHE_ENTRIES) {
+    const oldest = store.keys().next().value;
     if (oldest === undefined) break;
-    sizeCache.delete(oldest);
+    store.delete(oldest);
   }
 }
 
@@ -146,7 +153,7 @@ function syncVolume(root: string): Promise<boolean> {
       if (checking.get(root) !== check) return false;
       if (!change.cursor) return false;
       if (change.reset || change.keys.length || change.subtrees.length) {
-        const displayed = [...new Set([...sizeCache.keys(), ...calculatingKeyCounts.keys()])]
+        const displayed = [...new Set([...sizeCache.keys(), ...incompleteKeys, ...calculatingKeyCounts.keys()])]
           .filter((key) => key.startsWith(root));
         const removed = await FileSystem.applyFolderSizeChanges(
           root, change.reset, change.keys, change.subtrees, displayed,
@@ -155,7 +162,7 @@ function syncVolume(root: string): Promise<boolean> {
         let refresh = false;
         for (const key of removed) {
           if (calculatingKeyCounts.has(key)) changedDuringScan.add(key);
-          if (sizeCache.delete(key)) refresh = true;
+          if (forgetDisplayed(key)) refresh = true;
         }
         if (refresh) {
           _folderSizesVersion.update((n) => n + 1);
@@ -190,15 +197,31 @@ function syncVolume(root: string): Promise<boolean> {
   return check;
 }
 
-/** Give the service a head start before the first visit to another volume.
- * Only volumes with a usable NTFS or ReFS journal can serve indexed totals. */
-export function prepareIndexedFolderSizes(volumes: string[]) {
-  for (const volume of volumes) {
-    const drive = volume.toLowerCase().match(/^[a-z]:\\?$/);
-    if (!drive) continue;
-    const root = volume.slice(0, 2).toLowerCase() + "\\";
+/** Restrict speculative work to drives open in this window. */
+export function openSizeDrives(volumes: string[], paths: string[]): string[] {
+  const available = new Set(volumes.map(normalizeKey));
+  const roots = new Set<string>();
+  for (const path of paths) {
+    const drive = path.replace(/\//g, "\\").match(/^[a-z]:\\/i)?.[0].toLowerCase();
+    if (drive && available.has(drive.slice(0, 2))) roots.add(drive);
+  }
+  return [...roots];
+}
+
+export function prepareIndexedFolderSizes(visible: string[], other: string[]) {
+  for (const root of visible) {
     if (!cursors.has(root)) void syncVolume(root);
   }
+  // Navigation, tab closure and backgrounding cancel outstanding timers.
+  const pending = other.filter(root => !visible.includes(root) && !cursors.has(root));
+  if (!pending.length) return;
+  const next = () => {
+    const root = pending.shift();
+    if (root && !cursors.has(root)) void syncVolume(root);
+    if (pending.length) timer = setTimeout(next, 2_000);
+  };
+  let timer = setTimeout(next, 2_000);
+  return () => clearTimeout(timer);
 }
 
 /** Only poll volumes which successfully negotiated a journal checkpoint. */
@@ -215,9 +238,9 @@ export function invalidateFolderSizesForDir(dirPath: string) {
   FileSystem.forgetFolderSizes([dirPath]);
   const prefix = `${dirKey}\\`;
   let removed = false;
-  for (const key of Array.from(sizeCache.keys())) {
+  for (const key of [...sizeCache.keys(), ...incompleteKeys]) {
     if (key === dirKey || key.startsWith(prefix)) {
-      sizeCache.delete(key);
+      forgetDisplayed(key);
       removed = true;
     }
   }
@@ -234,7 +257,7 @@ export function invalidateFolderSizesForPaths(paths: readonly string[]) {
   if (paths.length === 0) return;
   cacheRevision++;
   FileSystem.forgetFolderSizes([...paths]);
-  if (sizeCache.size === 0 && calculatingKeyCounts.size === 0) return;
+  if (!sizeCache.size && !incompleteKeys.size && !calculatingKeyCounts.size) return;
   const exactKeys = new Set<string>();
   const seenTargets = new Set<string>();
 
@@ -264,9 +287,9 @@ export function invalidateFolderSizesForPaths(paths: readonly string[]) {
   for (const key of calculatingKeyCounts.keys()) {
     if (affected(key)) changedDuringScan.add(key);
   }
-  for (const key of Array.from(sizeCache.keys())) {
+  for (const key of [...sizeCache.keys(), ...incompleteKeys]) {
     if (affected(key)) {
-      sizeCache.delete(key);
+      forgetDisplayed(key);
       removed = true;
     }
   }
@@ -283,8 +306,9 @@ export function clearFolderSizeCache() {
   layouts.clear();
   cursors.clear();
   checking.clear();
-  if (sizeCache.size === 0) return;
+  if (!sizeCache.size && !incompleteKeys.size) return;
   sizeCache.clear();
+  incompleteKeys.clear();
   _folderSizesVersion.update((n) => n + 1);
 }
 
@@ -296,6 +320,7 @@ export function cleanupFolderSizeJobs() {
   requests.clear();
   checking.clear();
   changedDuringScan.clear();
+  incompleteKeys.clear();
   channels.stopAll();
   calculatingKeyCounts.clear();
   _calculatingPaths.set({});
@@ -501,7 +526,7 @@ function startScan(
             continue;
           }
           const modMs = modifiedByKey.get(key) ?? 0;
-          setCacheEntry(key, {
+          setCacheEntry(key, item.incomplete ? null : {
             bytes: item.bytes,
             fileCount: item.fileCount,
             modifiedMs: modMs,
@@ -526,7 +551,7 @@ function startScan(
           if (!retry || !ticket || requests.get(channel) !== ticket) return;
           const stale = queuedDirs.filter((e) => {
             const key = normalizeKey(e.path);
-            return staleKeys.has(key) || (queuedDirs.length <= MAX_CACHE_ENTRIES && !sizeCache.has(key));
+            return staleKeys.has(key) || (queuedDirs.length <= MAX_CACHE_ENTRIES && !sizeCache.has(key) && !incompleteKeys.has(key));
           });
           if (stale.length) startScan(stale, channel, false, automatic, ok ? root : undefined, false);
         });

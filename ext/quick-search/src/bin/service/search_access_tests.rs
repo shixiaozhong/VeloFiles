@@ -245,7 +245,7 @@ fn live_journal_recovery() {
                 &svc,
                 PipeRequest::Session {
                     search,
-                    folder_sizes: !search,
+                    folder_sizes: true,
                     idle: true,
                 },
             )
@@ -376,6 +376,20 @@ fn live_journal_recovery() {
     check(&from);
     fs::remove_dir(&parent).unwrap();
     println!("live rename, old path reuse, cross-parent move and restoration passed");
+    // A joint session should still leave unopened drives cold.
+    let sizes =
+        || quick_search::svc_runtime::size_index_status(&svc.corpus.read().unwrap().volumes);
+    assert_eq!(sizes().pending.len(), 2);
+    let mut cursor = String::new();
+    let start = Instant::now();
+    while !sync(&svc, &roots[0], &mut cursor) {
+        assert!(start.elapsed() < Duration::from_secs(120));
+        std::thread::sleep(Duration::from_millis(200));
+    }
+    let status = sizes();
+    assert_eq!(status.ready, roots[..1]);
+    assert_eq!(status.pending, roots[1..]);
+    println!("requested NTFS size table ready, unopened ReFS size table still pending");
     // Metadata-only recovery must not build search tables.
     wait(false);
     {

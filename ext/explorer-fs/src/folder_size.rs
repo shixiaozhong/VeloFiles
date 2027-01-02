@@ -190,13 +190,19 @@ fn scan_single_dir(dir: &Path, cancel: &AtomicBool) -> Option<DirScanOutcome> {
             FIND_FIRST_EX_LARGE_FETCH,
         )
     };
-    let Ok(handle) = handle else {
-        return Some(DirScanOutcome {
-            incomplete: true,
-            bytes: 0,
-            file_count: 0,
-            subdirs: Vec::new(),
-        });
+    let handle = match handle {
+        Ok(h) => h,
+        Err(error) => {
+            return Some(DirScanOutcome {
+                // A valid, empty directory can have no matching entries.
+                incomplete: error.code()
+                    != windows::Win32::Foundation::ERROR_FILE_NOT_FOUND.to_hresult()
+                    || !dir.is_dir(),
+                bytes: 0,
+                file_count: 0,
+                subdirs: Vec::new(),
+            });
+        }
     };
     if handle == INVALID_HANDLE_VALUE {
         return Some(DirScanOutcome {
@@ -353,6 +359,7 @@ fn complete(job: &FolderSizeJob, mut dir: Arc<FolderAccum>, epoch: Option<u64>, 
                     path: dir.path.to_string_lossy().into_owned(),
                     bytes: total.bytes as f64,
                     file_count: total.files,
+                    incomplete,
                 },
             );
             return;
@@ -474,6 +481,7 @@ fn run_folder_size_job(job: Arc<FolderSizeJob>, paths: Vec<String>, epoch: Optio
                 &job,
                 FolderSizeEntry {
                     path: raw_path,
+                    incomplete: true,
                     bytes: 0.0,
                     file_count: 0,
                 },
@@ -657,6 +665,85 @@ mod tests {
     }
 
     #[test]
+    fn scan_distinguishes_empty_unavailable_and_partial_totals() {
+        let root = std::env::temp_dir().join(format!("vf-scan-partial-{}", std::process::id()));
+        let empty = root.join("empty");
+        fs::create_dir(&root).unwrap();
+        fs::create_dir(&empty).unwrap();
+        assert!(!scan_indexed(&empty).incomplete);
+        let denied = root.join("unavailable");
+        assert!(scan_indexed(&denied).incomplete);
+        // Simulate a child disappearing between enumeration and traversal.
+        let job = register_job(1);
+        let parent = FolderAccum::new(root.clone(), None);
+        parent.bytes.store(12, Ordering::Relaxed);
+        let child = FolderAccum::new(denied.clone(), Some(parent));
+        child.incomplete.store(
+            scan_single_dir(&denied, &job.cancel).unwrap().incomplete,
+            Ordering::Relaxed,
+        );
+        let epoch = CACHE.lock().unwrap().epoch;
+        complete(&job, child, Some(epoch), false);
+        let entry = poll_folder_size_job(job.id)
+            .unwrap()
+            .newly_completed
+            .pop()
+            .unwrap();
+        assert!(entry.incomplete);
+        assert_eq!(entry.bytes, 12.0);
+        assert!(CACHE.lock().unwrap().get(&root).is_none());
+        release_folder_size_job(job.id);
+        fs::remove_dir(empty).unwrap();
+        fs::remove_dir(root).unwrap();
+    }
+
+    #[cfg(windows)]
+    #[test]
+    #[ignore = "changes list permissions on an isolated temporary directory"]
+    fn folder_size_retries_after_access_is_restored() {
+        fn access(path: &Path, blocked: bool) -> bool {
+            let tool =
+                PathBuf::from(std::env::var_os("SystemRoot").unwrap()).join("System32/icacls.exe");
+            let args = if blocked {
+                ["/deny", "*S-1-1-0:(RD)"]
+            } else {
+                ["/remove:d", "*S-1-1-0"]
+            };
+            std::process::Command::new(tool)
+                .arg(path)
+                .args(args)
+                .output()
+                .is_ok_and(|out| out.status.success())
+        }
+        struct Fixture(PathBuf);
+        impl Drop for Fixture {
+            fn drop(&mut self) {
+                let child = self.0.join("restricted");
+                let _ = access(&child, false);
+                let _ = fs::remove_file(child.join("hidden"));
+                let _ = fs::remove_file(self.0.join("visible"));
+                let _ = fs::remove_dir(child);
+                let _ = fs::remove_dir(&self.0);
+            }
+        }
+        let root = std::env::temp_dir().join(format!("vf-size-acl-{}", std::process::id()));
+        fs::create_dir(&root).unwrap();
+        let _fixture = Fixture(root.clone());
+        let child = root.join("restricted");
+        fs::create_dir(&child).unwrap();
+        fs::write(root.join("visible"), b"abc").unwrap();
+        fs::write(child.join("hidden"), b"defg").unwrap();
+        assert!(access(&child, true));
+        let denied = scan_indexed(&child);
+        assert!(denied.incomplete && denied.file_count == 0);
+        let partial = scan_indexed(&root);
+        assert!(partial.incomplete && partial.bytes == 3.0);
+        assert!(access(&child, false));
+        let full = scan_indexed(&root);
+        assert!(!full.incomplete && full.bytes == 7.0 && full.file_count == 2);
+    }
+
+    #[test]
     fn scan_reuses_complete_children_and_only_recounts_dirty_branches() {
         let _guard = crate::size_cache::CACHE_TEST.lock().unwrap();
         let root = std::env::temp_dir().join(format!("velofiles-cache-{}", std::process::id()));
@@ -692,6 +779,7 @@ mod tests {
                 &job,
                 FolderSizeEntry {
                     path: path.into(),
+                    incomplete: false,
                     bytes: 0.0,
                     file_count: 0,
                 },

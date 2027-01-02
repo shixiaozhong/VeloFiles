@@ -467,6 +467,20 @@ pub fn legacy_service_exe_path() -> std::path::PathBuf {
         .join("nsh-index-service.exe")
 }
 
+/// Both the unelevated maintenance check and the serialized setup helper
+/// must match the exact bundled service path recorded by the installer.
+#[cfg(windows)]
+pub fn owns_service(target: &std::path::Path, source: &std::path::Path) -> bool {
+    std::fs::read_to_string(target.with_extension("owner")).is_ok_and(|p| {
+        let owner = std::path::Path::new(&p);
+        owner.is_absolute()
+            && owner
+                .iter()
+                .map(|s| s.to_ascii_lowercase())
+                .eq(source.iter().map(|s| s.to_ascii_lowercase()))
+    })
+}
+
 // NSH preserves the project-relative windows.assets path under nsh/assets.
 fn service_asset(app_dir: &std::path::Path) -> std::path::PathBuf {
     app_dir
@@ -718,7 +732,7 @@ fn run_setup(arg: &str) -> Result<(), String> {
     let bin = locate_bundled_service_binary()
         .ok_or("VeloFilesIndexService.exe is missing from the app directory.")?;
     let exe: Vec<_> = bin.as_os_str().encode_wide().chain([0]).collect();
-    let installing = matches!(arg, "--install" | "--install-managed");
+    let installing = matches!(arg, "--install" | "--install-managed" | "--update-managed");
     let arg: Vec<_> = arg.encode_utf16().chain([0]).collect();
     let mut info = SHELLEXECUTEINFOW {
         cbSize: std::mem::size_of::<SHELLEXECUTEINFOW>() as u32,

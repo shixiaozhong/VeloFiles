@@ -40,11 +40,19 @@ export function StatusBar() {
   const totalCount = () => rawEntries().length;
   const shownCount = () => visibleEntries().length;
   const selCount = () => selectedEntries().length;
-  const selBytes = () =>
-    selectedEntries().reduce(
-      (acc, e) => acc + (e.isDir ? (folderSizeFor(e.path, e.modifiedMs)?.bytes ?? 0) : e.size),
-      0,
-    );
+  const selectionSize = () => {
+    let bytes = 0;
+    for (const entry of selectedEntries()) {
+      if (!entry.isDir) {
+        bytes += entry.size;
+        continue;
+      }
+      const size = folderSizeFor(entry.path, entry.modifiedMs);
+      if (!size) return " (—)";
+      bytes += size.bytes;
+    }
+    return bytes > 0 ? " (" + formatBytes(bytes) + ")" : "";
+  };
 
   return (
     <View
@@ -68,7 +76,7 @@ export function StatusBar() {
           <Separator vertical class="h-3 shrink-0" />
           <Text variant="detail" class="shrink-0 text-foreground tabular-nums">
             {t("statusBar.selectedCount", { count: selCount() })}
-            {selBytes() > 0 ? ` (${formatBytes(selBytes())})` : ""}
+            {selectionSize()}
           </Text>
         </If>
 

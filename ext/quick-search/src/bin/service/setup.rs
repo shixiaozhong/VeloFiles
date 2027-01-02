@@ -3,7 +3,7 @@
 use quick_search::svc_runtime::{
     BUNDLED_SERVICE_VERSION, LEGACY_SERVICE_NAME, PipeRequest, PipeResponse, SERVICE_DISPLAY_NAME,
     SERVICE_NAME, SetupFailure as Failure, installed_service_exe_path, legacy_service_exe_path,
-    send_request,
+    owns_service, send_request,
 };
 use std::fs::{self, File, OpenOptions};
 use std::os::windows::{fs::OpenOptionsExt, process::CommandExt};
@@ -158,11 +158,6 @@ fn cleanup_legacy_service() {
     }
 }
 
-// A moved or superseded copy may not uninstall the current owner's service.
-fn owns_service(target: &Path, source: &Path) -> bool {
-    fs::read_to_string(target.with_extension("owner")).is_ok_and(|p| Path::new(&p) == source)
-}
-
 fn newer_service() -> bool {
     use quick_search::svc_runtime::parse_semver_tuple;
     let Ok(PipeResponse::Status {
@@ -175,7 +170,12 @@ fn newer_service() -> bool {
     parse_semver_tuple(&v) > parse_semver_tuple(BUNDLED_SERVICE_VERSION)
 }
 
-pub fn run(install: bool, managed: bool) -> Result {
+pub fn run(action: &str) -> Result {
+    let install = matches!(
+        action,
+        "--install" | "--install-managed" | "--update-managed"
+    );
+    let managed = action.ends_with("-managed");
     let target = installed_service_exe_path();
     fs::create_dir_all(target.parent().ok_or(Failure::Stage)?).map_err(|_| Failure::Stage)?;
     // Also serialize separate portable copies of VeloFiles on the same machine.
@@ -191,7 +191,9 @@ pub fn run(install: bool, managed: bool) -> Result {
             _ => Failure::Stage,
         })?;
     let source = std::env::current_exe().map_err(|_| Failure::Stage)?;
-    if managed && !install && !owns_service(&target, &source) {
+    // The owner may have changed while the UAC prompt was open. An explicit
+    // install may take over, but automatic updates and removal may not.
+    if managed && action != "--install-managed" && !owns_service(&target, &source) {
         return Ok(());
     }
     let staged = target.with_extension("new");
@@ -305,6 +307,9 @@ fn install_image(
         // the previous image and its ownership must remain together.
         if managed {
             publish_owner(source, target)?;
+        } else {
+            // A manual portable/development install has no installer owner.
+            remove_file(&target.with_extension("owner")).map_err(|_| Failure::Stage)?;
         }
         Ok(())
     })();
@@ -424,6 +429,42 @@ mod tests {
     }
 
     #[test]
+    fn service_takeover_is_committed_only_after_a_healthy_start() {
+        let dir = std::env::temp_dir().join(format!("vf-owner-switch-{}", std::process::id()));
+        fs::create_dir(&dir).unwrap();
+        let target = dir.join("index.exe");
+        let a = dir.join("A.exe");
+        let b = dir.join("B.exe");
+        fs::write(&a, b"installed").unwrap();
+        fs::write(&b, b"portable").unwrap();
+        let mut svc = FakeService::default();
+        install_image(&a, &target, &mut svc, true).unwrap();
+        svc.initial = Some(SERVICE_RUNNING);
+        assert!(owns_service(&target, &dir.join("a.exe")));
+        assert!(!owns_service(&target, &b));
+        svc.fail_new = true;
+        assert_eq!(
+            install_image(&b, &target, &mut svc, false),
+            Err(Failure::Restored)
+        );
+        assert!(owns_service(&target, &a));
+        assert_eq!(fs::read(&target).unwrap(), b"installed");
+        svc.fail_new = false;
+        install_image(&b, &target, &mut svc, false).unwrap();
+        assert!(!target.with_extension("owner").exists());
+        assert!(!owns_service(&target, &a));
+        assert_eq!(fs::read(&target).unwrap(), b"portable");
+        install_image(&a, &target, &mut svc, true).unwrap();
+        install_image(&b, &target, &mut svc, true).unwrap();
+        assert!(!owns_service(&target, &a));
+        assert!(owns_service(&target, &b));
+        uninstall_image(&target, &mut svc).unwrap();
+        fs::remove_file(a).unwrap();
+        fs::remove_file(b).unwrap();
+        fs::remove_dir(dir).unwrap();
+    }
+
+    #[test]
     fn failed_owner_commit_rolls_back_service() {
         let dir = std::env::temp_dir().join(format!("vf-owner-fail-{}", std::process::id()));
         fs::create_dir(&dir).unwrap();
@@ -441,6 +482,11 @@ mod tests {
             Err(Failure::Restored)
         );
         assert_eq!(svc.calls, ["stop", "start", "stop", "restart old"]);
+        assert_eq!(fs::read(&target).unwrap(), b"old");
+        assert_eq!(
+            install_image(&source, &target, &mut svc, false),
+            Err(Failure::Restored)
+        );
         assert_eq!(fs::read(&target).unwrap(), b"old");
         fs::remove_dir(target.with_extension("owner")).unwrap();
         fs::remove_file(source).unwrap();
