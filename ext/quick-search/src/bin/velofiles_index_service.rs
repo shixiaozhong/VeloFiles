@@ -27,13 +27,12 @@ mod service_app {
     }
 
     use std::collections::HashMap;
-    use std::fs::{File, OpenOptions};
-    use std::io::{BufRead, BufReader, Write};
+    use std::fs::File;
     use std::mem::size_of;
     use std::os::windows::ffi::OsStrExt;
     use std::os::windows::io::{AsRawHandle, FromRawHandle};
-    use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-    use std::sync::{Arc, RwLock};
+    use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
+    use std::sync::{Arc, OnceLock, RwLock};
     use std::time::{Duration, Instant};
 
     use quick_search::svc_runtime::{
@@ -41,18 +40,22 @@ mod service_app {
         list_fixed_drives, parse_query, poll_usn_updates, search_volumes_raw, spawn_path_watcher,
     };
     use windows::Win32::Foundation::{
-        CloseHandle, ERROR_PIPE_CONNECTED, FALSE, GetLastError, HANDLE, HLOCAL,
-        INVALID_HANDLE_VALUE, LocalFree, NO_ERROR,
+        CloseHandle, ERROR_BROKEN_PIPE, ERROR_IO_PENDING, ERROR_PIPE_CONNECTED, FALSE,
+        GetLastError, HANDLE, HLOCAL, INVALID_HANDLE_VALUE, LocalFree, NO_ERROR, WAIT_OBJECT_0,
+        WAIT_TIMEOUT,
     };
     use windows::Win32::Security::Authorization::{
         ConvertStringSecurityDescriptorToSecurityDescriptorW, SDDL_REVISION_1,
     };
     use windows::Win32::Security::{PSECURITY_DESCRIPTOR, SECURITY_ATTRIBUTES};
-    use windows::Win32::Storage::FileSystem::{FlushFileBuffers, PIPE_ACCESS_DUPLEX};
+    use windows::Win32::Storage::FileSystem::{
+        FILE_FLAG_FIRST_PIPE_INSTANCE, FILE_FLAG_OVERLAPPED, PIPE_ACCESS_DUPLEX, ReadFile,
+        WriteFile,
+    };
+    use windows::Win32::System::IO::{CancelIoEx, GetOverlappedResult, OVERLAPPED};
     use windows::Win32::System::Pipes::{
         ConnectNamedPipe, CreateNamedPipeW, DisconnectNamedPipe, PIPE_READMODE_BYTE,
-        PIPE_REJECT_REMOTE_CLIENTS, PIPE_TYPE_BYTE, PIPE_UNLIMITED_INSTANCES, PIPE_WAIT,
-        PeekNamedPipe,
+        PIPE_REJECT_REMOTE_CLIENTS, PIPE_TYPE_BYTE, PIPE_WAIT, PeekNamedPipe,
     };
     use windows::Win32::System::Services::{
         RegisterServiceCtrlHandlerExW, SERVICE_ACCEPT_SHUTDOWN, SERVICE_ACCEPT_STOP,
@@ -61,10 +64,22 @@ mod service_app {
         SERVICE_STATUS_HANDLE, SERVICE_STOP_PENDING, SERVICE_STOPPED, SERVICE_TABLE_ENTRYW,
         SERVICE_WIN32_OWN_PROCESS, SetServiceStatus, StartServiceCtrlDispatcherW,
     };
-    use windows::Win32::System::Threading::{GetCurrentProcess, SetProcessWorkingSetSize};
+    use windows::Win32::System::Threading::{
+        CreateEventW, GetCurrentProcess, INFINITE, ResetEvent, SetEvent, SetProcessWorkingSetSize,
+        WaitForMultipleObjects,
+    };
     use windows::core::{PCWSTR, PWSTR};
 
     const PIPE_ACCEPTOR_WORKERS: usize = 4;
+    const MAX_IPC_WORKERS: usize = 64;
+    const MAX_IPC_REQUEST_BYTES: usize = 256 * 1024;
+    const IPC_READ_TIMEOUT: Duration = Duration::from_secs(5);
+    const IPC_WRITE_TIMEOUT: Duration = Duration::from_secs(5);
+    const IPC_ERROR_WRITE_TIMEOUT: Duration = Duration::from_millis(500);
+    const IPC_DRAIN_TIMEOUT: Duration = Duration::from_secs(2);
+    // Allow Authenticated Users (normal non-elevated desktop user) Read+Write,
+    // LocalSystem & Administrators Full Access; reject remote clients via pipe flag.
+    const PIPE_SDDL: &str = "D:(A;;GRGW;;;AU)(A;;GA;;;SY)(A;;GA;;;BA)";
     /// Release the in-memory index back to ~3-5 MB standby after 20s with no UI heartbeat
     /// (i.e. when VeloFiles has completely exited).
     const IDLE_STANDBY_MS: u64 = 20_000;
@@ -73,7 +88,64 @@ mod service_app {
     const LIGHT_SLEEP_IDLE_MS: u64 = 15_000;
 
     static STOP_FLAG: AtomicBool = AtomicBool::new(false);
+    static STOP_EVENT: OnceLock<isize> = OnceLock::new();
+    static ACTIVE_IPC_WORKERS: AtomicUsize = AtomicUsize::new(0);
     static STATUS_HANDLE: std::sync::Mutex<Option<isize>> = std::sync::Mutex::new(None);
+
+    fn stop_event() -> Option<HANDLE> {
+        let raw = *STOP_EVENT.get_or_init(|| {
+            unsafe { CreateEventW(None, true, false, PCWSTR::null()) }
+                .map(|h| h.0 as isize)
+                .unwrap_or(0)
+        });
+        (raw != 0).then_some(HANDLE(raw as *mut std::ffi::c_void))
+    }
+
+    fn signal_stop() {
+        STOP_FLAG.store(true, Ordering::Release);
+        if let Some(ev) = stop_event() {
+            unsafe {
+                let _ = SetEvent(ev);
+            }
+        }
+    }
+
+    struct WorkerPermit;
+    impl WorkerPermit {
+        fn try_acquire() -> Option<Self> {
+            let mut current = ACTIVE_IPC_WORKERS.load(Ordering::Acquire);
+            loop {
+                if current >= MAX_IPC_WORKERS {
+                    return None;
+                }
+                match ACTIVE_IPC_WORKERS.compare_exchange_weak(
+                    current,
+                    current + 1,
+                    Ordering::AcqRel,
+                    Ordering::Acquire,
+                ) {
+                    Ok(_) => return Some(Self),
+                    Err(actual) => current = actual,
+                }
+            }
+        }
+    }
+    impl Drop for WorkerPermit {
+        fn drop(&mut self) {
+            ACTIVE_IPC_WORKERS.fetch_sub(1, Ordering::AcqRel);
+        }
+    }
+
+    struct EventGuard(HANDLE);
+    impl Drop for EventGuard {
+        fn drop(&mut self) {
+            if !self.0.is_invalid() && !self.0.0.is_null() {
+                unsafe {
+                    let _ = CloseHandle(self.0);
+                }
+            }
+        }
+    }
 
     fn monotonic_ms(boot: Instant) -> u64 {
         boot.elapsed().as_millis() as u64
@@ -645,15 +717,83 @@ mod service_app {
             .collect()
     }
 
+    fn create_pipe_instance(pipe_w: &[u16], first: bool) -> Result<HANDLE, u32> {
+        let sddl_w = to_wide(PIPE_SDDL);
+        let mut sd = PSECURITY_DESCRIPTOR::default();
+        if unsafe {
+            ConvertStringSecurityDescriptorToSecurityDescriptorW(
+                PCWSTR(sddl_w.as_ptr()),
+                SDDL_REVISION_1,
+                &mut sd,
+                None,
+            )
+        }
+        .is_err()
+            || sd.0.is_null()
+        {
+            return Err(unsafe { GetLastError().0 });
+        }
+
+        let sa = SECURITY_ATTRIBUTES {
+            nLength: size_of::<SECURITY_ATTRIBUTES>() as u32,
+            lpSecurityDescriptor: sd.0,
+            bInheritHandle: FALSE,
+        };
+
+        let mut open_mode = PIPE_ACCESS_DUPLEX | FILE_FLAG_OVERLAPPED;
+        if first {
+            open_mode |= FILE_FLAG_FIRST_PIPE_INSTANCE;
+        }
+        let max_instances = (PIPE_ACCEPTOR_WORKERS + MAX_IPC_WORKERS) as u32;
+        let handle = unsafe {
+            CreateNamedPipeW(
+                PCWSTR(pipe_w.as_ptr()),
+                open_mode,
+                PIPE_TYPE_BYTE | PIPE_READMODE_BYTE | PIPE_WAIT | PIPE_REJECT_REMOTE_CLIENTS,
+                max_instances,
+                65536,
+                16384,
+                0,
+                Some(&sa),
+            )
+        };
+        let err = unsafe { GetLastError().0 };
+        unsafe {
+            let _ = LocalFree(HLOCAL(sd.0));
+        }
+        if handle == INVALID_HANDLE_VALUE || handle.is_invalid() {
+            return Err(err);
+        }
+        Ok(handle)
+    }
+
     /// Runs the Named Pipe server + on-demand NTFS/ReFS indexer until `STOP_FLAG` is set.
     ///
     /// - Starts in low-memory `"standby"` (~3-5 MB) and wakes automatically when VeloFiles connects.
     /// - Enters light sleep (pausing periodic USN polls and trimming working set to ~5-15 MB) when
     ///   VeloFiles is idle in the tray or no searches have occurred for 15s, keeping instant search ready.
     /// - Releases all index memory back to standby 20s after VeloFiles exits (no heartbeats).
-    pub fn run_server_loop() {
+    pub fn run_server_loop(on_ready: impl FnOnce()) {
+        STOP_FLAG.store(false, Ordering::Release);
+        if let Some(ev) = stop_event() {
+            unsafe {
+                let _ = ResetEvent(ev);
+            }
+        }
+        let pipe_w = to_wide(PIPE_NAME);
+        let first_handle = match create_pipe_instance(&pipe_w, true) {
+            Ok(h) => h,
+            Err(err) => {
+                eprintln!(
+                    "VeloFilesIndexService failed to claim first pipe instance (win32 {err}); refusing to attach."
+                );
+                return;
+            }
+        };
+
         let svc = Arc::new(SharedService::new());
         trim_working_set();
+        on_ready();
 
         // Idle watchdog: handles light-sleep working-set trimming and full standby after UI exit.
         {
@@ -677,71 +817,86 @@ mod service_app {
                 });
         }
 
+        let mut acceptors = Vec::with_capacity(PIPE_ACCEPTOR_WORKERS - 1);
         for idx in 1..PIPE_ACCEPTOR_WORKERS {
             let svc_accept = Arc::clone(&svc);
-            let _ = std::thread::Builder::new()
+            if let Ok(join) = std::thread::Builder::new()
                 .name(format!("svc-pipe-accept-{idx}"))
-                .spawn(move || run_pipe_acceptor_loop(svc_accept));
+                .spawn(move || run_pipe_acceptor_loop(svc_accept, None))
+            {
+                acceptors.push(join);
+            }
         }
-        run_pipe_acceptor_loop(svc);
+        run_pipe_acceptor_loop(svc, Some(first_handle));
+        for join in acceptors {
+            let _ = join.join();
+        }
     }
 
-    fn run_pipe_acceptor_loop(svc: Arc<SharedService>) {
+    fn connect_pipe_overlapped(handle: HANDLE, io_event: HANDLE) -> bool {
+        let _ = unsafe { ResetEvent(io_event) };
+        let mut ov = OVERLAPPED {
+            hEvent: io_event,
+            ..Default::default()
+        };
+        let connected = match unsafe { ConnectNamedPipe(handle, Some(&mut ov)) } {
+            Ok(()) => true,
+            Err(_) => {
+                let err = unsafe { GetLastError() };
+                if err == ERROR_PIPE_CONNECTED {
+                    true
+                } else if err == ERROR_IO_PENDING {
+                    let wait = if let Some(stop_ev) = stop_event() {
+                        let handles = [io_event, stop_ev];
+                        unsafe { WaitForMultipleObjects(&handles, false, INFINITE) }
+                    } else {
+                        let handles = [io_event];
+                        unsafe { WaitForMultipleObjects(&handles, false, INFINITE) }
+                    };
+                    if wait == WAIT_OBJECT_0 {
+                        let mut transferred = 0u32;
+                        unsafe { GetOverlappedResult(handle, &ov, &mut transferred, false) }.is_ok()
+                    } else {
+                        let mut transferred = 0u32;
+                        unsafe {
+                            let _ = CancelIoEx(handle, Some(&ov as *const OVERLAPPED));
+                            let _ = GetOverlappedResult(handle, &ov, &mut transferred, true);
+                        }
+                        false
+                    }
+                } else {
+                    false
+                }
+            }
+        };
+        connected && !STOP_FLAG.load(Ordering::Acquire)
+    }
+
+    fn run_pipe_acceptor_loop(svc: Arc<SharedService>, mut initial: Option<HANDLE>) {
         let pipe_w = to_wide(PIPE_NAME);
-        // Allow Authenticated Users (normal non-elevated desktop user) Read+Write,
-        // LocalSystem & Administrators Full Access; reject remote clients via pipe flag.
-        let sddl_w = to_wide("D:(A;;GRGW;;;AU)(A;;GA;;;SY)(A;;GA;;;BA)");
+        let Ok(io_event_raw) = (unsafe { CreateEventW(None, true, false, PCWSTR::null()) }) else {
+            if let Some(h) = initial.take() {
+                unsafe {
+                    let _ = CloseHandle(h);
+                }
+            }
+            return;
+        };
+        let io_event = EventGuard(io_event_raw);
 
         while !STOP_FLAG.load(Ordering::Acquire) {
-            let mut sd = PSECURITY_DESCRIPTOR::default();
-            let sd_ok = unsafe {
-                ConvertStringSecurityDescriptorToSecurityDescriptorW(
-                    PCWSTR(sddl_w.as_ptr()),
-                    SDDL_REVISION_1,
-                    &mut sd,
-                    None,
-                )
-            }
-            .is_ok();
-
-            let sa = SECURITY_ATTRIBUTES {
-                nLength: size_of::<SECURITY_ATTRIBUTES>() as u32,
-                lpSecurityDescriptor: sd.0,
-                bInheritHandle: FALSE,
+            let handle = match initial.take() {
+                Some(h) => h,
+                None => match create_pipe_instance(&pipe_w, false) {
+                    Ok(h) => h,
+                    Err(_) => {
+                        std::thread::sleep(Duration::from_millis(100));
+                        continue;
+                    }
+                },
             };
 
-            let handle = unsafe {
-                CreateNamedPipeW(
-                    PCWSTR(pipe_w.as_ptr()),
-                    PIPE_ACCESS_DUPLEX,
-                    PIPE_TYPE_BYTE | PIPE_READMODE_BYTE | PIPE_WAIT | PIPE_REJECT_REMOTE_CLIENTS,
-                    PIPE_UNLIMITED_INSTANCES,
-                    65536,
-                    16384,
-                    0,
-                    if sd_ok { Some(&sa) } else { None },
-                )
-            };
-
-            if sd_ok && !sd.0.is_null() {
-                unsafe {
-                    let _ = LocalFree(HLOCAL(sd.0));
-                }
-            }
-
-            if handle == INVALID_HANDLE_VALUE || handle.is_invalid() {
-                std::thread::sleep(Duration::from_millis(250));
-                continue;
-            }
-
-            let connected = unsafe {
-                match ConnectNamedPipe(handle, None) {
-                    Ok(()) => true,
-                    Err(_) => GetLastError() == ERROR_PIPE_CONNECTED,
-                }
-            };
-
-            if !connected || STOP_FLAG.load(Ordering::Acquire) {
+            if !connect_pipe_overlapped(handle, io_event.0) {
                 unsafe {
                     let _ = DisconnectNamedPipe(handle);
                     let _ = CloseHandle(handle);
@@ -749,43 +904,242 @@ mod service_app {
                 continue;
             }
 
+            let Some(permit) = WorkerPermit::try_acquire() else {
+                unsafe {
+                    let _ = DisconnectNamedPipe(handle);
+                    let _ = CloseHandle(handle);
+                }
+                continue;
+            };
+
             let svc_clone = Arc::clone(&svc);
             let raw_handle = handle.0 as usize;
-            let _ = std::thread::Builder::new()
+            if std::thread::Builder::new()
                 .name("svc-pipe-worker".to_owned())
-                .spawn(move || handle_client(raw_handle, svc_clone));
+                .spawn(move || {
+                    let _permit = permit;
+                    handle_client(raw_handle, svc_clone);
+                })
+                .is_err()
+            {
+                unsafe {
+                    let _ = DisconnectNamedPipe(handle);
+                    let _ = CloseHandle(handle);
+                }
+            }
+        }
+    }
+
+    fn wait_overlapped(
+        handle: HANDLE,
+        io_event: HANDLE,
+        ov: &mut OVERLAPPED,
+        deadline: Instant,
+    ) -> Result<u32, u32> {
+        let remaining = deadline.saturating_duration_since(Instant::now());
+        if remaining.is_zero() || STOP_FLAG.load(Ordering::Acquire) {
+            let mut transferred = 0u32;
+            unsafe {
+                let _ = CancelIoEx(handle, Some(ov as *const OVERLAPPED));
+                let _ = GetOverlappedResult(handle, ov, &mut transferred, true);
+            }
+            return Err(WAIT_TIMEOUT.0);
+        }
+        let wait_ms = remaining.as_millis().clamp(1, u32::MAX as u128) as u32;
+        let wait = if let Some(stop_ev) = stop_event() {
+            let handles = [io_event, stop_ev];
+            unsafe { WaitForMultipleObjects(&handles, false, wait_ms) }
+        } else {
+            let handles = [io_event];
+            unsafe { WaitForMultipleObjects(&handles, false, wait_ms) }
+        };
+        let mut transferred = 0u32;
+        if wait == WAIT_OBJECT_0 {
+            unsafe { GetOverlappedResult(handle, ov, &mut transferred, false) }
+                .map(|()| transferred)
+                .map_err(|_| unsafe { GetLastError().0 })
+        } else {
+            unsafe {
+                let _ = CancelIoEx(handle, Some(ov as *const OVERLAPPED));
+                let _ = GetOverlappedResult(handle, ov, &mut transferred, true);
+            }
+            Err(WAIT_TIMEOUT.0)
+        }
+    }
+
+    enum ReadLineError {
+        TooLarge,
+        Failed,
+    }
+
+    fn read_request_line(
+        handle: HANDLE,
+        io_event: HANDLE,
+        max_bytes: usize,
+        timeout: Duration,
+    ) -> Result<String, ReadLineError> {
+        let deadline = Instant::now() + timeout;
+        let mut buf = Vec::with_capacity(512);
+        let mut chunk = [0u8; 4096];
+        loop {
+            let _ = unsafe { ResetEvent(io_event) };
+            let mut ov = OVERLAPPED {
+                hEvent: io_event,
+                ..Default::default()
+            };
+            let mut n = 0u32;
+            let res = unsafe { ReadFile(handle, Some(&mut chunk), Some(&mut n), Some(&mut ov)) };
+            let got = match res {
+                Ok(()) => n as usize,
+                Err(_) if unsafe { GetLastError() } == ERROR_IO_PENDING => {
+                    match wait_overlapped(handle, io_event, &mut ov, deadline) {
+                        Ok(t) => t as usize,
+                        Err(code) if code == ERROR_BROKEN_PIPE.0 => 0,
+                        Err(_) => return Err(ReadLineError::Failed),
+                    }
+                }
+                Err(_) if unsafe { GetLastError() } == ERROR_BROKEN_PIPE => 0,
+                Err(_) => return Err(ReadLineError::Failed),
+            };
+            if got == 0 {
+                break;
+            }
+            if let Some(nl) = chunk[..got].iter().position(|&b| b == b'\n') {
+                if buf.len() + nl > max_bytes {
+                    return Err(ReadLineError::TooLarge);
+                }
+                buf.extend_from_slice(&chunk[..nl]);
+                break;
+            }
+            if buf.len() + got > max_bytes {
+                return Err(ReadLineError::TooLarge);
+            }
+            buf.extend_from_slice(&chunk[..got]);
+        }
+        String::from_utf8(buf).map_err(|_| ReadLineError::Failed)
+    }
+
+    fn write_all_overlapped(
+        handle: HANDLE,
+        io_event: HANDLE,
+        bytes: &[u8],
+        timeout: Duration,
+    ) -> bool {
+        let deadline = Instant::now() + timeout;
+        let mut written = 0usize;
+        while written < bytes.len() {
+            let _ = unsafe { ResetEvent(io_event) };
+            let mut ov = OVERLAPPED {
+                hEvent: io_event,
+                ..Default::default()
+            };
+            let mut n = 0u32;
+            let res =
+                unsafe { WriteFile(handle, Some(&bytes[written..]), Some(&mut n), Some(&mut ov)) };
+            let step = match res {
+                Ok(()) => n as usize,
+                Err(_) if unsafe { GetLastError() } == ERROR_IO_PENDING => {
+                    match wait_overlapped(handle, io_event, &mut ov, deadline) {
+                        Ok(t) => t as usize,
+                        Err(_) => return false,
+                    }
+                }
+                Err(_) => return false,
+            };
+            if step == 0 {
+                return false;
+            }
+            written += step;
+        }
+        true
+    }
+
+    // Wait briefly for the client to finish reading the response and close its pipe end
+    // without risking an indefinite FlushFileBuffers hang against a stalled client.
+    fn wait_client_close(handle: HANDLE, io_event: HANDLE, timeout: Duration) {
+        let deadline = Instant::now() + timeout;
+        let mut probe = [0u8; 1];
+        let _ = unsafe { ResetEvent(io_event) };
+        let mut ov = OVERLAPPED {
+            hEvent: io_event,
+            ..Default::default()
+        };
+        let mut n = 0u32;
+        if unsafe { ReadFile(handle, Some(&mut probe), Some(&mut n), Some(&mut ov)) }.is_err()
+            && unsafe { GetLastError() } == ERROR_IO_PENDING
+        {
+            let _ = wait_overlapped(handle, io_event, &mut ov, deadline);
         }
     }
 
     fn handle_client(raw_handle: usize, svc: Arc<SharedService>) {
-        let handle = HANDLE(raw_handle as *mut std::ffi::c_void);
-        let mut file = unsafe { File::from_raw_handle(handle.0 as _) };
-        let mut line = String::new();
-        {
-            let mut reader = BufReader::new(&file);
-            if reader.read_line(&mut line).is_err() || line.trim().is_empty() {
-                unsafe {
-                    let _ = DisconnectNamedPipe(handle);
-                }
-                return;
-            }
-        }
+        handle_client_with_limits(
+            raw_handle,
+            svc,
+            MAX_IPC_REQUEST_BYTES,
+            IPC_READ_TIMEOUT,
+            IPC_WRITE_TIMEOUT,
+            IPC_DRAIN_TIMEOUT,
+        );
+    }
 
-        let response = match serde_json::from_str::<PipeRequest>(line.trim()) {
-            Ok(req) => svc.handle_request(req, &file),
-            Err(e) => PipeResponse::Error {
-                message: format!("Malformed IPC request: {e}"),
-            },
+    fn handle_client_with_limits(
+        raw_handle: usize,
+        svc: Arc<SharedService>,
+        max_bytes: usize,
+        read_timeout: Duration,
+        write_timeout: Duration,
+        drain_timeout: Duration,
+    ) {
+        let handle = HANDLE(raw_handle as *mut std::ffi::c_void);
+        let file = unsafe { File::from_raw_handle(handle.0 as _) };
+        let Ok(io_event_raw) = (unsafe { CreateEventW(None, true, false, PCWSTR::null()) }) else {
+            unsafe {
+                let _ = DisconnectNamedPipe(handle);
+            }
+            return;
         };
+        let io_event = EventGuard(io_event_raw);
+
+        let (response, reply_timeout, wait_drain) =
+            match read_request_line(handle, io_event.0, max_bytes, read_timeout) {
+                Ok(line) => {
+                    let trimmed = line.trim();
+                    if trimmed.is_empty() {
+                        unsafe {
+                            let _ = DisconnectNamedPipe(handle);
+                        }
+                        return;
+                    }
+                    let resp = match serde_json::from_str::<PipeRequest>(trimmed) {
+                        Ok(req) => svc.handle_request(req, &file),
+                        Err(e) => PipeResponse::Error {
+                            message: format!("Malformed IPC request: {e}"),
+                        },
+                    };
+                    (resp, write_timeout, true)
+                }
+                Err(ReadLineError::TooLarge) => (
+                    PipeResponse::Error {
+                        message: "IPC request exceeded maximum size".to_owned(),
+                    },
+                    IPC_ERROR_WRITE_TIMEOUT,
+                    false,
+                ),
+                Err(ReadLineError::Failed) => {
+                    unsafe {
+                        let _ = DisconnectNamedPipe(handle);
+                    }
+                    return;
+                }
+            };
 
         if let Ok(mut json) = serde_json::to_string(&response) {
             json.push('\n');
-            let _ = file.write_all(json.as_bytes());
-            let _ = file.flush();
-            // FlushFileBuffers blocks until the client reads all bytes from the pipe buffer
-            // so DisconnectNamedPipe never truncates large search responses.
-            unsafe {
-                let _ = FlushFileBuffers(handle);
+            if write_all_overlapped(handle, io_event.0, json.as_bytes(), reply_timeout)
+                && wait_drain
+            {
+                wait_client_close(handle, io_event.0, drain_timeout);
             }
         }
         unsafe {
@@ -834,11 +1188,7 @@ mod service_app {
         match control {
             SERVICE_CONTROL_STOP | SERVICE_CONTROL_SHUTDOWN => {
                 set_scm_state(SERVICE_STOP_PENDING, 1);
-                STOP_FLAG.store(true, Ordering::Release);
-                // Wake all blocked ConnectNamedPipe acceptors immediately with quick local connects.
-                for _ in 0..PIPE_ACCEPTOR_WORKERS {
-                    let _ = OpenOptions::new().read(true).write(true).open(PIPE_NAME);
-                }
+                signal_stop();
                 NO_ERROR.0
             }
             SERVICE_CONTROL_INTERROGATE => NO_ERROR.0,
@@ -858,9 +1208,8 @@ mod service_app {
         }
 
         set_scm_state(SERVICE_START_PENDING, 1);
-        set_scm_state(SERVICE_RUNNING, 0);
 
-        run_server_loop();
+        run_server_loop(|| set_scm_state(SERVICE_RUNNING, 0));
 
         set_scm_state(SERVICE_STOPPED, 0);
     }
@@ -904,7 +1253,7 @@ fn main() {
         }
         if args.iter().any(|a| a == "--console") {
             eprintln!("Running VeloFiles Index Service in console mode…");
-            service_app::run_server_loop();
+            service_app::run_server_loop(|| {});
             return;
         }
         if let Err(e) = service_app::run_as_windows_service() {

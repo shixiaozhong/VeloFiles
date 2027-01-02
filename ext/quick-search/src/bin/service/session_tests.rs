@@ -189,3 +189,105 @@ fn passive_size_status_round_trips_over_the_test_pipe() {
     assert_eq!(status.scan, [r"F:\"]);
     assert!(svc.is_standby.load(Ordering::Acquire));
 }
+
+#[test]
+fn first_pipe_instance_refuses_squatted_pipe() {
+    let name = format!(r"\\.\pipe\velofiles-squat-test-{}", std::process::id());
+    let wide = to_wide(&name);
+    let squatter = unsafe {
+        CreateNamedPipeW(
+            PCWSTR(wide.as_ptr()),
+            PIPE_ACCESS_DUPLEX,
+            PIPE_TYPE_BYTE | PIPE_READMODE_BYTE | PIPE_WAIT | PIPE_REJECT_REMOTE_CLIENTS,
+            2,
+            4096,
+            4096,
+            0,
+            None,
+        )
+    };
+    assert!(!squatter.is_invalid());
+    let attempt = create_pipe_instance(&wide, true);
+    unsafe {
+        let _ = CloseHandle(squatter);
+    }
+    assert!(
+        attempt.is_err(),
+        "service must refuse to attach to a pre-existing squatted pipe"
+    );
+}
+
+#[test]
+fn oversized_and_stalled_clients_are_bounded() {
+    let svc = Arc::new(SharedService::new());
+
+    // 1. Oversized request returns an error without unbounded buffering.
+    let big_pipe = format!(r"\\.\pipe\velofiles-big-test-{}", std::process::id());
+    let big_wide = to_wide(&big_pipe);
+    let h_big = create_pipe_instance(&big_wide, true).unwrap();
+    let mut client = OpenOptions::new()
+        .read(true)
+        .write(true)
+        .open(&big_pipe)
+        .unwrap();
+    let raw = h_big.0 as usize;
+    let svc_clone = Arc::clone(&svc);
+    let worker = std::thread::spawn(move || {
+        handle_client_with_limits(
+            raw,
+            svc_clone,
+            128,
+            Duration::from_secs(2),
+            Duration::from_secs(2),
+            Duration::from_millis(200),
+        );
+    });
+    let payload = "x".repeat(512) + "\n";
+    let _ = client.write_all(payload.as_bytes());
+    let mut reply = String::new();
+    let _ = BufReader::new(client).read_line(&mut reply);
+    worker.join().unwrap();
+    let parsed: PipeResponse = serde_json::from_str(reply.trim()).unwrap();
+    assert!(matches!(
+        parsed,
+        PipeResponse::Error { message } if message.contains("maximum size")
+    ));
+
+    // 2. Stalled client that never sends a newline times out cleanly.
+    let slow_pipe = format!(r"\\.\pipe\velofiles-slow-test-{}", std::process::id());
+    let slow_wide = to_wide(&slow_pipe);
+    let h_slow = create_pipe_instance(&slow_wide, true).unwrap();
+    let _stalled_client = OpenOptions::new()
+        .read(true)
+        .write(true)
+        .open(&slow_pipe)
+        .unwrap();
+    let raw_slow = h_slow.0 as usize;
+    let svc_slow = Arc::clone(&svc);
+    let start = Instant::now();
+    let slow_worker = std::thread::spawn(move || {
+        handle_client_with_limits(
+            raw_slow,
+            svc_slow,
+            1024,
+            Duration::from_millis(100),
+            Duration::from_millis(100),
+            Duration::from_millis(100),
+        );
+    });
+    slow_worker.join().unwrap();
+    assert!(
+        start.elapsed() < Duration::from_secs(2),
+        "stalled pipe worker must time out promptly"
+    );
+
+    // 3. Worker permit enforces MAX_IPC_WORKERS cap and releases cleanly on drop.
+    let mut permits = Vec::new();
+    while let Some(p) = WorkerPermit::try_acquire() {
+        permits.push(p);
+    }
+    assert_eq!(permits.len(), MAX_IPC_WORKERS);
+    assert!(WorkerPermit::try_acquire().is_none());
+    permits.pop();
+    assert!(WorkerPermit::try_acquire().is_some());
+}

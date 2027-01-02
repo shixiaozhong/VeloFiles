@@ -191,6 +191,82 @@ pub enum PipeResponse {
     },
 }
 
+impl PipeRequest {
+    #[cfg(any(windows, test))]
+    fn needs_impersonation(&self) -> bool {
+        matches!(
+            self,
+            PipeRequest::Search { .. }
+                | PipeRequest::FolderSizeTotals { .. }
+                | PipeRequest::RefsFolderSizeTotals { .. }
+        )
+    }
+}
+
+#[cfg(windows)]
+fn is_trusted_service_owner(owner: windows::Win32::Security::PSID) -> bool {
+    use windows::Win32::Security::{
+        CreateWellKnownSid, EqualSid, PSID, WinBuiltinAdministratorsSid, WinLocalSystemSid,
+    };
+    if owner.0.is_null() {
+        return false;
+    }
+    for well_known in [WinLocalSystemSid, WinBuiltinAdministratorsSid] {
+        let mut buf = [0u8; 68];
+        let mut size = buf.len() as u32;
+        let sid = PSID(buf.as_mut_ptr().cast());
+        if unsafe { CreateWellKnownSid(well_known, None, sid, &mut size) }.is_ok()
+            && unsafe { EqualSid(owner, sid) }.is_ok()
+        {
+            return true;
+        }
+    }
+    false
+}
+
+#[cfg(windows)]
+fn verify_pipe_server(handle: windows::Win32::Foundation::HANDLE) -> Result<(), String> {
+    use windows::Win32::Foundation::{HLOCAL, LocalFree};
+    use windows::Win32::Security::Authorization::{GetSecurityInfo, SE_KERNEL_OBJECT};
+    use windows::Win32::Security::{OWNER_SECURITY_INFORMATION, PSECURITY_DESCRIPTOR, PSID};
+
+    let mut owner = PSID::default();
+    let mut sd = PSECURITY_DESCRIPTOR::default();
+    let err = unsafe {
+        GetSecurityInfo(
+            handle,
+            SE_KERNEL_OBJECT,
+            OWNER_SECURITY_INFORMATION,
+            Some(&mut owner),
+            None,
+            None,
+            None,
+            Some(&mut sd),
+        )
+    };
+    struct SdGuard(PSECURITY_DESCRIPTOR);
+    impl Drop for SdGuard {
+        fn drop(&mut self) {
+            if !self.0.0.is_null() {
+                unsafe {
+                    let _ = LocalFree(HLOCAL(self.0.0));
+                }
+            }
+        }
+    }
+    let _guard = SdGuard(sd);
+    if err.0 != 0 {
+        return Err(format!(
+            "Could not verify index service pipe owner (win32 {})",
+            err.0
+        ));
+    }
+    if !is_trusted_service_owner(owner) {
+        return Err("Refused untrusted index service pipe endpoint".to_owned());
+    }
+    Ok(())
+}
+
 #[cfg(windows)]
 static SERVICE_SEEN_ONLINE: std::sync::atomic::AtomicBool =
     std::sync::atomic::AtomicBool::new(false);
@@ -216,7 +292,8 @@ pub fn send_cancellable(
         };
         use windows::Win32::Storage::FileSystem::{
             CreateFileW, FILE_FLAG_OVERLAPPED, FILE_FLAGS_AND_ATTRIBUTES, FILE_GENERIC_READ,
-            FILE_GENERIC_WRITE, FILE_SHARE_NONE, OPEN_EXISTING, ReadFile, WriteFile,
+            FILE_GENERIC_WRITE, FILE_SHARE_NONE, OPEN_EXISTING, ReadFile, SECURITY_ANONYMOUS,
+            SECURITY_IMPERSONATION, SECURITY_SQOS_PRESENT, WriteFile,
         };
         use windows::Win32::System::IO::{CancelIoEx, GetOverlappedResult, OVERLAPPED};
         use windows::Win32::System::Pipes::WaitNamedPipeW;
@@ -272,6 +349,11 @@ pub fn send_cancellable(
                 }
                 wait_left -= ms;
             }
+            let sqos = if req.needs_impersonation() {
+                SECURITY_SQOS_PRESENT.0 | SECURITY_IMPERSONATION.0
+            } else {
+                SECURITY_SQOS_PRESENT.0 | SECURITY_ANONYMOUS.0
+            };
             let handle_res = unsafe {
                 CreateFileW(
                     PCWSTR(wide.as_ptr()),
@@ -279,13 +361,12 @@ pub fn send_cancellable(
                     FILE_SHARE_NONE,
                     None,
                     OPEN_EXISTING,
-                    FILE_FLAGS_AND_ATTRIBUTES(FILE_FLAG_OVERLAPPED.0),
+                    FILE_FLAGS_AND_ATTRIBUTES(FILE_FLAG_OVERLAPPED.0 | sqos),
                     HANDLE::default(),
                 )
             };
             match handle_res {
                 Ok(h) if h != INVALID_HANDLE_VALUE && !h.is_invalid() => {
-                    SERVICE_SEEN_ONLINE.store(true, Ordering::Release);
                     opened = Some(HandleGuard(h));
                     break;
                 }
@@ -316,6 +397,8 @@ pub fn send_cancellable(
         }
 
         let pipe = opened.ok_or(last_err)?;
+        verify_pipe_server(pipe.0)?;
+        SERVICE_SEEN_ONLINE.store(true, Ordering::Release);
         let io_event_raw = unsafe { CreateEventW(None, true, false, PCWSTR::null()) }
             .map_err(|e| format!("Failed to create IPC event: {e}"))?;
         let io_event = HandleGuard(io_event_raw);
@@ -452,18 +535,34 @@ pub fn is_service_installed() -> bool {
     cfg!(windows) && installed_service_exe_path().is_file()
 }
 
+fn program_data_dir() -> std::path::PathBuf {
+    #[cfg(windows)]
+    {
+        use windows::Win32::System::Com::CoTaskMemFree;
+        use windows::Win32::UI::Shell::{
+            FOLDERID_ProgramData, KF_FLAG_DEFAULT, SHGetKnownFolderPath,
+        };
+        if let Ok(raw) =
+            unsafe { SHGetKnownFolderPath(&FOLDERID_ProgramData, KF_FLAG_DEFAULT, None) }
+        {
+            let text = unsafe { raw.to_string() }.ok();
+            unsafe { CoTaskMemFree(Some(raw.0.cast())) };
+            if let Some(dir) = text.filter(|s| !s.is_empty()) {
+                return std::path::PathBuf::from(dir);
+            }
+        }
+    }
+    std::path::PathBuf::from(r"C:\ProgramData")
+}
+
 /// Target install path for the background service binary: `%ProgramData%\VeloFiles\VeloFilesIndexService.exe`.
 pub fn installed_service_exe_path() -> std::path::PathBuf {
-    let base = std::env::var("ProgramData").unwrap_or_else(|_| r"C:\ProgramData".to_owned());
-    std::path::PathBuf::from(base)
-        .join("VeloFiles")
-        .join(SERVICE_EXE_NAME)
+    program_data_dir().join("VeloFiles").join(SERVICE_EXE_NAME)
 }
 
 /// Legacy install path cleaned up automatically when installing or uninstalling `VeloFilesIndexService`.
 pub fn legacy_service_exe_path() -> std::path::PathBuf {
-    let base = std::env::var("ProgramData").unwrap_or_else(|_| r"C:\ProgramData".to_owned());
-    std::path::PathBuf::from(base)
+    program_data_dir()
         .join("NshFileExplorer")
         .join("nsh-index-service.exe")
 }
@@ -936,7 +1035,107 @@ mod tests {
         );
         assert!(compare_service_release("999.0.0", None).unwrap().is_lt());
         assert_eq!(compare_service_release("invalid", None), None);
+    }
 
+    #[test]
+    fn pipe_request_impersonation_is_least_privilege() {
+        use super::PipeRequest;
+        assert!(
+            PipeRequest::Search {
+                query: "a".into(),
+                scope: "all".into(),
+                current_dir: String::new(),
+                limit: 10,
+            }
+            .needs_impersonation()
+        );
+        assert!(
+            PipeRequest::FolderSizeTotals {
+                extended: false,
+                root: r"C:\".into(),
+                serial: 1,
+                ids: vec![1],
+            }
+            .needs_impersonation()
+        );
+        assert!(
+            PipeRequest::RefsFolderSizeTotals {
+                extended: false,
+                root: r"D:\".into(),
+                serial: 1,
+                ids: vec![[0; 16]],
+            }
+            .needs_impersonation()
+        );
+        for req in [
+            PipeRequest::Ping,
+            PipeRequest::Inspect,
+            PipeRequest::ClearCache,
+            PipeRequest::ResetSizes,
+            PipeRequest::Status {
+                folder_sizes: false,
+            },
+            PipeRequest::Session {
+                search: true,
+                folder_sizes: true,
+                idle: false,
+            },
+            PipeRequest::SearchSession {
+                folder_sizes: false,
+                idle: false,
+            },
+            PipeRequest::Heartbeat {
+                folder_sizes: false,
+                idle: false,
+            },
+            PipeRequest::SetIdle { idle: true },
+            PipeRequest::FolderSizeChanges {
+                root: r"C:\".into(),
+                cursor: String::new(),
+            },
+            PipeRequest::Rebuild {
+                folder_sizes: false,
+                include_drives: vec![],
+            },
+        ] {
+            assert!(
+                !req.needs_impersonation(),
+                "unexpected impersonation for {req:?}"
+            );
+        }
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn pipe_server_owner_verification_accepts_system_and_admins_only() {
+        use super::{
+            installed_service_exe_path, is_trusted_service_owner, legacy_service_exe_path,
+        };
+        use windows::Win32::Security::{
+            CreateWellKnownSid, PSID, WinAuthenticatedUserSid, WinBuiltinAdministratorsSid,
+            WinBuiltinUsersSid, WinLocalSystemSid, WinWorldSid,
+        };
+
+        assert!(!is_trusted_service_owner(PSID::default()));
+        let check = |wk| {
+            let mut buf = [0u8; 68];
+            let mut size = buf.len() as u32;
+            let sid = PSID(buf.as_mut_ptr().cast());
+            unsafe { CreateWellKnownSid(wk, None, sid, &mut size) }.unwrap();
+            is_trusted_service_owner(sid)
+        };
+        assert!(check(WinLocalSystemSid));
+        assert!(check(WinBuiltinAdministratorsSid));
+        assert!(!check(WinBuiltinUsersSid));
+        assert!(!check(WinAuthenticatedUserSid));
+        assert!(!check(WinWorldSid));
+
+        assert!(installed_service_exe_path().is_absolute());
+        assert!(legacy_service_exe_path().is_absolute());
+    }
+
+    #[test]
+    fn legacy_status_payload_deserializes_cleanly() {
         // Legacy status payload missing `service_version` still deserializes cleanly
         let legacy_json = r#"{"kind":"status","state":"ready","indexed_files":10,"indexed_volumes":["C:\\"],"scan_ms":12.0,"usn_watching":true,"error":null}"#;
         let parsed: PipeResponse = serde_json::from_str(legacy_json).expect("legacy status");

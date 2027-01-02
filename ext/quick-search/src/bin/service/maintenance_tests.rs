@@ -2,10 +2,11 @@
 use super::*;
 use quick_search::svc_runtime::scan_fixed_volume;
 use quick_search::svc_runtime::{FIXTURE_DIR, fixture_ids, layout_stats};
-use std::fs;
+use std::fs::{self, OpenOptions};
+use std::io::{BufRead, BufReader, Write};
 use std::os::windows::fs::MetadataExt;
 use std::path::PathBuf;
-use windows::Win32::Storage::FileSystem::FILE_FLAG_FIRST_PIPE_INSTANCE;
+use windows::Win32::Storage::FileSystem::{FILE_FLAG_FIRST_PIPE_INSTANCE, FILE_FLAG_OVERLAPPED};
 
 fn exchange(svc: &Arc<SharedService>, req: PipeRequest) -> PipeResponse {
     exchange_as(svc, req, 0)
@@ -23,7 +24,7 @@ fn exchange_as(svc: &Arc<SharedService>, req: PipeRequest, qos: u32) -> PipeResp
     let handle = unsafe {
         CreateNamedPipeW(
             PCWSTR(wide.as_ptr()),
-            PIPE_ACCESS_DUPLEX | FILE_FLAG_FIRST_PIPE_INSTANCE,
+            PIPE_ACCESS_DUPLEX | FILE_FLAG_OVERLAPPED | FILE_FLAG_FIRST_PIPE_INSTANCE,
             PIPE_TYPE_BYTE | PIPE_READMODE_BYTE | PIPE_WAIT | PIPE_REJECT_REMOTE_CLIENTS,
             1,
             65536,

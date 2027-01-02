@@ -7,26 +7,247 @@ use quick_search::svc_runtime::{
     send_request,
 };
 use std::fs::{self, File, OpenOptions};
-use std::os::windows::{fs::OpenOptionsExt, process::CommandExt};
-use std::path::Path;
+use std::os::windows::{
+    ffi::OsStrExt,
+    fs::{MetadataExt, OpenOptionsExt},
+    process::CommandExt,
+};
+use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::{Duration, Instant};
-use windows::Win32::Foundation::ERROR_SERVICE_DOES_NOT_EXIST;
+use windows::Win32::Foundation::{
+    CloseHandle, ERROR_ALREADY_EXISTS, ERROR_SERVICE_DOES_NOT_EXIST, FALSE, HANDLE, HLOCAL,
+    LocalFree,
+};
+use windows::Win32::Security::Authorization::{
+    ConvertStringSecurityDescriptorToSecurityDescriptorW, SDDL_REVISION_1, SE_FILE_OBJECT,
+    SetNamedSecurityInfoW,
+};
+use windows::Win32::Security::{
+    ACL, AdjustTokenPrivileges, DACL_SECURITY_INFORMATION, GetSecurityDescriptorDacl,
+    GetSecurityDescriptorOwner, LUID_AND_ATTRIBUTES, LookupPrivilegeValueW,
+    OWNER_SECURITY_INFORMATION, PROTECTED_DACL_SECURITY_INFORMATION, PSECURITY_DESCRIPTOR, PSID,
+    SE_PRIVILEGE_ENABLED, SE_RESTORE_NAME, SE_TAKE_OWNERSHIP_NAME, SECURITY_ATTRIBUTES,
+    TOKEN_ADJUST_PRIVILEGES, TOKEN_PRIVILEGES, TOKEN_QUERY,
+};
+use windows::Win32::Storage::FileSystem::{CreateDirectoryW, FILE_ATTRIBUTE_REPARSE_POINT};
+use windows::Win32::System::Com::CoTaskMemFree;
 use windows::Win32::System::Services::{
     CloseServiceHandle, OpenSCManagerW, OpenServiceW, QueryServiceStatus, SC_MANAGER_CONNECT,
     SERVICE_QUERY_STATUS, SERVICE_RUNNING, SERVICE_STATUS, SERVICE_STATUS_CURRENT_STATE,
     SERVICE_STOP_PENDING, SERVICE_STOPPED,
 };
-use windows::core::PCWSTR;
+use windows::Win32::System::Threading::{GetCurrentProcess, OpenProcessToken};
+use windows::Win32::UI::Shell::{FOLDERID_System, KF_FLAG_DEFAULT, SHGetKnownFolderPath};
+use windows::core::{PCWSTR, PWSTR};
 
 type Result<T = ()> = std::result::Result<T, Failure>;
 
+/// Owner = BUILTIN\Administrators; protected DACL blocks inherited Users:(WD,AD)
+/// from %ProgramData% while keeping read/execute access for non-elevated UI checks.
+const SERVICE_DIR_SDDL: &str = "O:BAD:P(A;OICI;GA;;;SY)(A;OICI;GA;;;BA)(A;OICI;GRGX;;;AU)";
+
+fn to_wide_path(path: &Path) -> Vec<u16> {
+    path.as_os_str().encode_wide().chain([0]).collect()
+}
+
+fn system_sc_exe() -> Option<PathBuf> {
+    let raw = unsafe { SHGetKnownFolderPath(&FOLDERID_System, KF_FLAG_DEFAULT, None) }.ok()?;
+    let dir = unsafe { raw.to_string() }.ok();
+    unsafe { CoTaskMemFree(Some(raw.0.cast())) };
+    let path = PathBuf::from(dir?).join("sc.exe");
+    (path.is_absolute() && path.is_file()).then_some(path)
+}
+
 fn sc(args: &[&str]) -> bool {
-    Command::new("sc.exe")
+    let Some(exe) = system_sc_exe() else {
+        return false;
+    };
+    Command::new(exe)
         .args(args)
         .creation_flags(0x0800_0000) // CREATE_NO_WINDOW
         .status()
         .is_ok_and(|s| s.success())
+}
+
+struct OwnedSd(PSECURITY_DESCRIPTOR);
+impl Drop for OwnedSd {
+    fn drop(&mut self) {
+        if !self.0.0.is_null() {
+            unsafe {
+                let _ = LocalFree(HLOCAL(self.0.0));
+            }
+        }
+    }
+}
+
+fn parse_sddl(sddl: &str) -> Result<OwnedSd> {
+    let wide: Vec<u16> = sddl.encode_utf16().chain([0]).collect();
+    let mut sd = PSECURITY_DESCRIPTOR::default();
+    unsafe {
+        ConvertStringSecurityDescriptorToSecurityDescriptorW(
+            PCWSTR(wide.as_ptr()),
+            SDDL_REVISION_1,
+            &mut sd,
+            None,
+        )
+    }
+    .map_err(|_| Failure::Stage)?;
+    if sd.0.is_null() {
+        return Err(Failure::Stage);
+    }
+    Ok(OwnedSd(sd))
+}
+
+fn enable_privilege(name: PCWSTR) {
+    unsafe {
+        let mut token = HANDLE::default();
+        if OpenProcessToken(
+            GetCurrentProcess(),
+            TOKEN_ADJUST_PRIVILEGES | TOKEN_QUERY,
+            &mut token,
+        )
+        .is_err()
+        {
+            return;
+        }
+        let mut luid = Default::default();
+        if LookupPrivilegeValueW(PCWSTR::null(), name, &mut luid).is_ok() {
+            let tp = TOKEN_PRIVILEGES {
+                PrivilegeCount: 1,
+                Privileges: [LUID_AND_ATTRIBUTES {
+                    Luid: luid,
+                    Attributes: SE_PRIVILEGE_ENABLED,
+                }],
+            };
+            let _ = AdjustTokenPrivileges(token, false, Some(&tp), 0, None, None);
+        }
+        let _ = CloseHandle(token);
+    }
+}
+
+fn apply_service_security(path: &Path, sddl: &str, set_owner: bool) -> Result {
+    if set_owner {
+        enable_privilege(SE_TAKE_OWNERSHIP_NAME);
+        enable_privilege(SE_RESTORE_NAME);
+    }
+    let sd = parse_sddl(sddl)?;
+    let mut owner = PSID::default();
+    let mut owner_defaulted = FALSE;
+    if set_owner {
+        unsafe { GetSecurityDescriptorOwner(sd.0, &mut owner, &mut owner_defaulted) }
+            .map_err(|_| Failure::Stage)?;
+        if owner.0.is_null() {
+            return Err(Failure::Stage);
+        }
+    }
+    let mut dacl_present = FALSE;
+    let mut dacl: *mut ACL = std::ptr::null_mut();
+    let mut dacl_defaulted = FALSE;
+    unsafe { GetSecurityDescriptorDacl(sd.0, &mut dacl_present, &mut dacl, &mut dacl_defaulted) }
+        .map_err(|_| Failure::Stage)?;
+    if !dacl_present.as_bool() || dacl.is_null() {
+        return Err(Failure::Stage);
+    }
+    let mut wide = to_wide_path(path);
+    let mut info = DACL_SECURITY_INFORMATION | PROTECTED_DACL_SECURITY_INFORMATION;
+    let owner_sid = if set_owner {
+        info |= OWNER_SECURITY_INFORMATION;
+        owner
+    } else {
+        PSID::default()
+    };
+    let err = unsafe {
+        SetNamedSecurityInfoW(
+            PWSTR(wide.as_mut_ptr()),
+            SE_FILE_OBJECT,
+            info,
+            owner_sid,
+            PSID::default(),
+            Some(dacl),
+            None,
+        )
+    };
+    if err.0 != 0 {
+        return Err(Failure::Stage);
+    }
+    Ok(())
+}
+
+fn reject_reparse_point(path: &Path) -> Result<Option<fs::Metadata>> {
+    match fs::symlink_metadata(path) {
+        Ok(meta) => {
+            if meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT.0 != 0 {
+                return Err(Failure::Stage);
+            }
+            Ok(Some(meta))
+        }
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(_) => Err(Failure::Stage),
+    }
+}
+
+fn ensure_secure_service_dir(dir: &Path, target: &Path) -> Result {
+    let sd = parse_sddl(SERVICE_DIR_SDDL)?;
+    let sa = SECURITY_ATTRIBUTES {
+        nLength: std::mem::size_of::<SECURITY_ATTRIBUTES>() as u32,
+        lpSecurityDescriptor: sd.0.0,
+        bInheritHandle: FALSE,
+    };
+    let wide = to_wide_path(dir);
+    if let Err(err) = unsafe { CreateDirectoryW(PCWSTR(wide.as_ptr()), Some(&sa)) }
+        && err.code() != ERROR_ALREADY_EXISTS.to_hresult()
+    {
+        return Err(Failure::Stage);
+    }
+    let Some(meta) = reject_reparse_point(dir)? else {
+        return Err(Failure::Stage);
+    };
+    if !meta.is_dir() {
+        return Err(Failure::Stage);
+    }
+    apply_service_security(dir, SERVICE_DIR_SDDL, true)?;
+
+    // Reject reparse points and reclaim ownership/ACLs on any pre-existing direct children.
+    let entries = fs::read_dir(dir).map_err(|_| Failure::Stage)?;
+    for entry in entries {
+        let entry = entry.map_err(|_| Failure::Stage)?;
+        let path = entry.path();
+        let Some(child_meta) = reject_reparse_point(&path)? else {
+            continue;
+        };
+        apply_service_security(&path, SERVICE_DIR_SDDL, true)?;
+        let is_managed = [
+            target.to_path_buf(),
+            target.with_extension("setup.lock"),
+            target.with_extension("new"),
+            target.with_extension("previous"),
+            target.with_extension("release"),
+            target.with_extension("owner"),
+        ]
+        .iter()
+        .any(|p| {
+            p.file_name()
+                .is_some_and(|n| n.eq_ignore_ascii_case(entry.file_name()))
+        });
+        if is_managed && child_meta.is_dir() {
+            // Clear an empty squatted directory for scratch/lock names; otherwise fail closed.
+            let removable = [
+                target.with_extension("setup.lock"),
+                target.with_extension("new"),
+                target.with_extension("previous"),
+            ]
+            .iter()
+            .any(|p| {
+                p.file_name()
+                    .is_some_and(|n| n.eq_ignore_ascii_case(entry.file_name()))
+            });
+            if !removable || fs::remove_dir(&path).is_err() {
+                return Err(Failure::Stage);
+            }
+        }
+    }
+    Ok(())
 }
 
 fn state() -> Result<Option<SERVICE_STATUS_CURRENT_STATE>> {
@@ -191,7 +412,8 @@ pub fn run(action: &str) -> Result {
     );
     let managed = action.ends_with("-managed");
     let target = installed_service_exe_path();
-    fs::create_dir_all(target.parent().ok_or(Failure::Stage)?).map_err(|_| Failure::Stage)?;
+    let dir = target.parent().ok_or(Failure::Stage)?;
+    ensure_secure_service_dir(dir, &target)?;
     // Also serialize separate portable copies of VeloFiles on the same machine.
     let _lock = OpenOptions::new()
         .write(true)
@@ -441,6 +663,93 @@ mod tests {
             fs::remove_file(target).unwrap();
         }
         fs::remove_dir(dir).unwrap();
+    }
+
+    #[test]
+    fn system_sc_exe_resolves_absolute_system32_path() {
+        let exe = system_sc_exe().expect("System32\\sc.exe should resolve");
+        assert!(exe.is_absolute());
+        assert!(exe.is_file());
+        assert!(
+            exe.file_name()
+                .is_some_and(|n| n.eq_ignore_ascii_case("sc.exe"))
+        );
+    }
+
+    #[test]
+    fn service_dir_sddl_is_protected_and_rejects_junctions() {
+        use windows::Win32::Security::{
+            CreateWellKnownSid, EqualSid, GetSecurityDescriptorControl, SE_DACL_PROTECTED,
+            WinBuiltinAdministratorsSid,
+        };
+
+        let sd = parse_sddl(SERVICE_DIR_SDDL).expect("SERVICE_DIR_SDDL must parse");
+        let mut owner = PSID::default();
+        let mut defaulted = FALSE;
+        unsafe { GetSecurityDescriptorOwner(sd.0, &mut owner, &mut defaulted) }.unwrap();
+        let mut admin_buf = [0u8; 68];
+        let mut admin_size = admin_buf.len() as u32;
+        let admin_sid = PSID(admin_buf.as_mut_ptr().cast());
+        unsafe {
+            CreateWellKnownSid(
+                WinBuiltinAdministratorsSid,
+                None,
+                admin_sid,
+                &mut admin_size,
+            )
+        }
+        .unwrap();
+        assert!(unsafe { EqualSid(owner, admin_sid) }.is_ok());
+
+        let mut control = 0u16;
+        let mut revision = 0u32;
+        unsafe { GetSecurityDescriptorControl(sd.0, &mut control, &mut revision) }.unwrap();
+        assert_ne!(control & SE_DACL_PROTECTED.0, 0);
+
+        let root = std::env::temp_dir().join(format!("vf-setup-sec-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        fs::create_dir(&root).unwrap();
+        struct Cleanup(PathBuf);
+        impl Drop for Cleanup {
+            fn drop(&mut self) {
+                let _ = fs::remove_dir_all(&self.0);
+            }
+        }
+        let _cleanup = Cleanup(root.clone());
+
+        let real_dir = root.join("real");
+        let junction = root.join("junction");
+        fs::create_dir(&real_dir).unwrap();
+        assert!(reject_reparse_point(&real_dir).unwrap().is_some());
+
+        // Apply a protected DACL to our own temp directory to exercise SetNamedSecurityInfoW.
+        apply_service_security(
+            &real_dir,
+            "D:P(A;OICI;GA;;;SY)(A;OICI;GA;;;BA)(A;OICI;GA;;;OW)(A;OICI;GRGX;;;AU)",
+            false,
+        )
+        .unwrap();
+
+        let status = Command::new("cmd.exe")
+            .args([
+                "/C",
+                "mklink",
+                "/J",
+                &junction.to_string_lossy(),
+                &real_dir.to_string_lossy(),
+            ])
+            .creation_flags(0x0800_0000)
+            .status()
+            .unwrap();
+        assert!(status.success());
+        assert!(matches!(
+            reject_reparse_point(&junction),
+            Err(Failure::Stage)
+        ));
+        assert_eq!(
+            ensure_secure_service_dir(&junction, &junction.join("VeloFilesIndexService.exe")),
+            Err(Failure::Stage)
+        );
     }
 
     #[test]
