@@ -4,7 +4,7 @@ import { PluginHost } from "plugin-host";
 import { logWarn } from "../../logger";
 import { BUILTIN_UPDATE_PROXIES, updateCustomProxyUrl, updateProxyPreset, updateRouteMode } from "../prefs";
 import { normalizeUpdateProxyBase } from "../updater";
-import { appRepo, initialPluginCatalog, isRegistryEntry, mergePluginCatalog, LEGACY_INDEX_URL, PLUGIN_INDEX_URL } from "./updates";
+import { appRepo, initialPluginCatalog, isRegistryEntry, mergePluginCatalog, PLUGIN_INDEX_URL } from "./updates";
 import type { OfficialPluginCatalogItem, OfficialPluginPackageAsset } from "./types";
 
 const platform = PluginHost.platformArchKey();
@@ -43,8 +43,7 @@ export function buildPluginDownloadUrls(rawGithubUrl: string): string[] {
   const preset = updateProxyPreset();
   const custom = updateCustomProxyUrl();
 
-  if (route === "github" || (!rawGithubUrl.startsWith("https://github.com/")
-    && rawGithubUrl !== PLUGIN_INDEX_URL && rawGithubUrl !== LEGACY_INDEX_URL)) {
+  if (route === "github" || (!rawGithubUrl.startsWith("https://github.com/") && rawGithubUrl !== PLUGIN_INDEX_URL)) {
     return [rawGithubUrl];
   }
 
@@ -101,7 +100,7 @@ function registryEntries(text: string, platform: string): OfficialPluginCatalogI
 
 async function loadCatalog() {
   const current = _officialCatalog();
-  for (const url of [PLUGIN_INDEX_URL, LEGACY_INDEX_URL, appRepo + "/releases/latest/download/plugins-registry.json"]) {
+  for (const url of [PLUGIN_INDEX_URL, appRepo + "/releases/latest/download/plugins-registry.json"]) {
     try {
       const entries = await readAcrossRoutes(url, 6000, async (res) =>
         registryEntries(await res.text(), platform));

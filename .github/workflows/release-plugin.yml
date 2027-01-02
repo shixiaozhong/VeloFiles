@@ -112,16 +112,14 @@ jobs:
             sdk/signer/target/debug
           key: ${{ steps.plugin-release-cache.outputs.cache-primary-key }}
 
-  publish:
+  verify:
     needs: build
-    outputs:
-      version: ${{ steps.compat.outputs.version }}
     if: github.repository == 'shixiaozhong/VeloFiles' && github.ref == 'refs/heads/main'
-    permissions:
-      contents: write
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - uses: dtolnay/rust-toolchain@stable
       - name: Restore plugin signer cache
         uses: actions/cache/restore@v4
@@ -141,17 +139,38 @@ jobs:
           pattern: plugin-*
           path: .nsh/standalone
           merge-multiple: true
-      - name: Verify signed packages and preserve legacy download URLs
-        id: compat
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: ./scripts/publish-plugin-compatibility.ps1 -Plugin $env:PLUGIN
+      - name: Verify the signed pair and pin the source revision
+        run: |
+          . ./scripts/plugin-version.ps1
+          $source = Get-PluginSource $env:PLUGIN
+          $repo = (Get-Content plugin-registry.json -Raw | ConvertFrom-Json).repository
+          $dir = '.nsh/standalone'
+          $existing = git ls-remote --tags "https://github.com/$repo.git" "refs/tags/$($source.Tag)"
+          if ($LASTEXITCODE) { throw 'Cannot check published plugin tags.' }
+          if ($existing) {
+            # Never replace signed bytes on a retry, even if a rebuild differs.
+            foreach ($arch in 'windows-x64','windows-arm64') {
+              $name = "$($source.Manifest.id)-$arch.vfplugin"
+              Invoke-WebRequest "https://github.com/$repo/releases/download/$($source.Tag)/$name" -OutFile "$dir/$name"
+            }
+          }
+          ./scripts/package-plugins.ps1 -Plugin $env:PLUGIN -OutDir $dir -RegistryOnly
+          $file = "$dir/plugins-registry.json"
+          $index = Get-Content $file -Raw | ConvertFrom-Json -AsHashtable
+          $index.plugins[0]['sourceCommit'] = $env:GITHUB_SHA
+          $index | ConvertTo-Json -Depth 20 | Set-Content $file -Encoding utf8NoBOM
+      - uses: actions/upload-artifact@v4
+        with:
+          name: verified-release
+          path: |
+            .nsh/standalone/*.vfplugin
+            .nsh/standalone/plugins-registry.json
+          if-no-files-found: error
+          retention-days: 1
 
   distribute:
-    needs: publish
+    needs: verify
     runs-on: ubuntu-latest
-    permissions:
-      contents: read
     defaults:
       run:
         shell: bash
@@ -161,37 +180,29 @@ jobs:
           repository: shixiaozhong/VeloFiles-Plugins
           ref: main
           ssh-key: ${{ secrets.VELOFILES_PLUGINS_DEPLOY_KEY }}
-      - name: Pin the latest verified source catalog in the distribution repository
+      - uses: actions/download-artifact@v4
+        with:
+          name: verified-release
+          path: incoming
+      - name: Transfer only the verified pair and manifest to VeloFiles-Plugins
         run: |
           set -euo pipefail
-          for attempt in {1..5}; do
-            git fetch --no-tags origin main
-            git checkout --detach FETCH_HEAD
-            revision=$(git ls-remote --exit-code https://github.com/shixiaozhong/VeloFiles.git refs/heads/plugin-registry | cut -f1)
-            [[ "$revision" =~ ^[0-9a-f]{40}$ ]]
-            printf '%s\n' "$revision" > registry-source.txt
-            git add registry-source.txt
-            if git diff --cached --quiet; then
-              git push --dry-run origin HEAD:refs/heads/main
-              exit 0
-            fi
-            git -c user.name=github-actions -c user.email=41898282+github-actions[bot]@users.noreply.github.com commit -m "Sync verified plugin catalog $revision"
-            if git push origin HEAD:refs/heads/main; then exit 0; fi
-            sleep "$attempt"
-          done
-          exit 1
-      - name: Confirm publication in the new marketplace
-        env:
-          GH_TOKEN: ${{ github.token }}
-          VERSION: ${{ needs.publish.outputs.version }}
-        run: |
-          set -euo pipefail
-          for attempt in {1..30}; do
-            if gh api 'repos/shixiaozhong/VeloFiles-Plugins/contents/plugins-registry.json?ref=plugin-registry' --jq .content |
-              base64 --decode | jq -e --arg id "official.$PLUGIN" --arg version "$VERSION" 'any(.plugins[]; .id == $id and .version == $version)' >/dev/null; then
+          ref="refs/heads/incoming/$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          git add -- incoming/*.vfplugin incoming/plugins-registry.json
+          [[ "$(git diff --cached --name-only | wc -l)" -eq 3 ]]
+          git -c user.name=github-actions -c user.email=41898282+github-actions[bot]@users.noreply.github.com commit -m "Transfer verified packages for $PLUGIN from $GITHUB_SHA"
+          git push origin "HEAD:$ref"
+          # The receiver removes this branch only after publication succeeds.
+          for attempt in {1..40}; do
+            pending=$(git ls-remote --heads origin "$ref")
+            if [[ -z "$pending" ]]; then
+              git fetch --no-tags origin refs/heads/plugin-registry
+              git show FETCH_HEAD:plugins-registry.json | jq -e --slurpfile request incoming/plugins-registry.json '
+                $request[0].plugins[0] as $item |
+                any(.plugins[]; .id == $item.id and .version == $item.version and .packages == $item.packages)'
               exit 0
             fi
             sleep 10
           done
-          echo "::error::Check the Publish official plugins workflow in VeloFiles-Plugins and re-run it on main."
+          echo "::error::Check Publish official plugins for $ref in VeloFiles-Plugins. Re-run the failed transfer there."
           exit 1

@@ -3,7 +3,7 @@ import { expect, open, test } from "nsh/test";
 import { PluginHost } from "plugin-host";
 import { APP_ENTRY, DESKTOP } from "./testHelpers";
 import type { OfficialPluginCatalogItem } from "../src/store/plugins/types";
-import { hasOfficialAsset, hasNewerPlugin, isRegistryEntry, initialPluginCatalog, isCompatiblePlugin, mergePluginCatalog, PLUGIN_INDEX_URL, LEGACY_INDEX_URL, pluginRepo, appRepo } from "../src/store/plugins/updates";
+import { hasOfficialAsset, hasNewerPlugin, isRegistryEntry, initialPluginCatalog, isCompatiblePlugin, mergePluginCatalog, PLUGIN_INDEX_URL, pluginRepo, appRepo } from "../src/store/plugins/updates";
 
 const platform = PluginHost.platformArchKey();
 const bundled = (JSON.parse(PluginHost.bundledCatalog()) as OfficialPluginCatalogItem[])
@@ -84,7 +84,6 @@ test("accepts migrated and historical packages only from the official release pa
   const pkg = item.packages[platform];
   const suffix = "/releases/download/plugin-dev-snippets-v1.0.2/" + pkg.assetName;
   expect(PLUGIN_INDEX_URL).toBe("https://raw.githubusercontent.com/shixiaozhong/VeloFiles-Plugins/plugin-registry/plugins-registry.json");
-  expect(LEGACY_INDEX_URL).toBe("https://raw.githubusercontent.com/shixiaozhong/VeloFiles/plugin-registry/plugins-registry.json");
   for (const repo of [appRepo, pluginRepo]) {
     pkg.url = repo + suffix;
     expect(isRegistryEntry(item, platform)).toBe(true);
@@ -95,13 +94,13 @@ test("accepts migrated and historical packages only from the official release pa
     pkg.url = repo + suffix + "/other";
     expect(isRegistryEntry(item, platform)).toBe(false);
   }
-  pkg.url = appRepo + "/releases/download/v0-plugins.1/" + pkg.assetName;
+  pkg.url = appRepo + suffix;
   expect(isRegistryEntry(item, platform)).toBe(true);
   const migrated = release("1.0.2");
   expect(mergePluginCatalog([item], [migrated], platform)[0].packages[platform].url).toBe(migrated.packages[platform].url);
   migrated.packages[platform].sha256 = "b".repeat(64);
   expect(mergePluginCatalog([item], [migrated], platform)[0].packages[platform].url).toBe(pkg.url);
-  pkg.url = pluginRepo + "/releases/download/v0-plugins.1/" + pkg.assetName;
+  pkg.url = appRepo + "/releases/download/v0-plugins.1/" + pkg.assetName;
   expect(isRegistryEntry(item, platform)).toBe(false);
 });
 
@@ -186,13 +185,12 @@ test("sends uncached downloads to the native host for checksum verification befo
 test("falls back to the app registry on a broken index and keeps the last good list offline", async () => {
   let fallbackChecks = 0;
   const fallback = release("92.0.0");
-  fallback.packages[platform].url = `${appRepo}/releases/download/v0.5.0/${fallback.packages[platform].assetName}`;
+  fallback.packages[platform].url = `${appRepo}/releases/download/v0.6.0/${fallback.packages[platform].assetName}`;
   const app = await open(APP_ENTRY, {
     ...DESKTOP,
     storage: { "explorer.prefs.v1": JSON.stringify({ updateRouteMode: "github" }) },
     network: {
       [PLUGIN_INDEX_URL]: () => ({ body: { schemaVersion: 1, plugins: [{ id: "broken" }] } }),
-      [LEGACY_INDEX_URL]: { body: {} },
       [`${appRepo}/releases/latest/download/plugins-registry.json`]: () => ({
         body: ++fallbackChecks === 1 ? { schemaVersion: 1, plugins: [fallback] } : {},
       }),

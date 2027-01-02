@@ -6,7 +6,6 @@ import { isOfficialId } from "./official";
 export const pluginRepo = "https://github.com/" + registry.repository;
 export const appRepo = "https://github.com/" + registry.sourceRepository;
 export const PLUGIN_INDEX_URL = "https://raw.githubusercontent.com/" + registry.repository + "/" + registry.branch + "/plugins-registry.json";
-export const LEGACY_INDEX_URL = "https://raw.githubusercontent.com/" + registry.sourceRepository + "/" + registry.branch + "/plugins-registry.json";
 const pluginDownloads = pluginRepo + "/releases/download/";
 const appDownloads = appRepo + "/releases/download/";
 
@@ -47,7 +46,6 @@ export function hasOfficialAsset(item: OfficialPluginCatalogItem, platform: stri
   if (!prefix) return false;
   const [tag, file, ...extra] = pkg.url.slice(prefix.length).split("/");
   return !extra.length && file === asset && (tag === "v0.6.0"
-    || (prefix === appDownloads && /^v[0-9][a-zA-Z0-9.+-]*$/.test(tag))
     || tag === `plugin-${item.id.split(".")[1]}-v${item.version}`);
 }
 
