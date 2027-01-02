@@ -1,5 +1,6 @@
 import { batch } from "nsh";
 import { FileSystem } from "explorer-fs";
+import { cleanupFolderSizeJobs, clearFolderSizeCache } from "../folderSizes";
 import type { GroupByKey, SortDir, SortKey } from "../../format";
 import {
   type ViewMode,
@@ -379,7 +380,14 @@ export function setFileTagsEnabled(enabled: boolean) {
 }
 
 export function setAutoCalculateFolderSizes(enabled: boolean) {
-  _autoCalculateFolderSizes.set(enabled);
+  if (enabled === _autoCalculateFolderSizes()) return;
+  batch(() => {
+    // Deep edits while hidden may leave the listed directory's mtime unchanged.
+    // Reset the list and scan caches, keeping the service's on-disk snapshots.
+    if (!enabled) cleanupFolderSizeJobs();
+    clearFolderSizeCache();
+    _autoCalculateFolderSizes.set(enabled);
+  });
   persistPrefs();
 }
 

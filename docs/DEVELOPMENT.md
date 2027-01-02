@@ -111,7 +111,7 @@ cargo-fast test --release --locked --offline --manifest-path ext/quick-search/Ca
 
 ## Folder sizes and the search index
 
-Automatic folder sizes remain optional. Search alone does not collect sizes. Turning off automatic calculation cancels only the pane's automatic job. A manual calculation always rescans.
+**Show folder sizes** controls the list, selection totals and the manual recalculation command. Turning it off cancels list scans and shows a dash for folders. Files and the Properties dialog keep their usual sizes. Toggling the setting clears in-memory totals and journal cursors while retaining service snapshots. Re-enabling it requests fresh totals even when a nested edit left the parent modification time unchanged. Manual recalculation forces a rescan.
 
 With automatic sizing enabled, visible panes request size tables for their indexed drives immediately. Other open tabs warm one drive every two seconds. Unopened drives wait for their first request. Each process loads at most one size table at a time. The service or elevated process uses `FSCTL_QUERY_FILE_LAYOUT` to sum logical bytes in unnamed data streams by parent file ID. The first successful read saves directory relationships and direct totals for later sessions. Search alone never starts the reader.
 

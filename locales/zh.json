@@ -1126,7 +1126,7 @@
       "desc": "下次启动 VeloFiles 时自动恢复上次打开的文件夹标签页和双栏布局。"
     },
     "folderSizes": {
-      "title": "自动计算文件夹大小",
+      "title": "显示文件夹大小",
       "desc": "在文件列表中自动计算并显示文件夹大小。"
     },
     "rememberFolderView": {

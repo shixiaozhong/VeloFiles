@@ -7,6 +7,7 @@ import { t } from "../i18n";
 import {
   activePane,
   addDroppedUrisToShelf,
+  autoCalculateFolderSizes,
   clipboard,
   currentPath,
   detailsOpen,
@@ -47,6 +48,7 @@ export function StatusBar() {
         bytes += entry.size;
         continue;
       }
+      if (!autoCalculateFolderSizes()) return " (—)";
       const size = folderSizeFor(entry.path, entry.modifiedMs);
       if (!size) return " (—)";
       bytes += size.bytes;

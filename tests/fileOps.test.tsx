@@ -1301,7 +1301,7 @@ test("drops files on address bar breadcrumbs to move, undo, or Ctrl-copy", async
   }
 });
 
-test("calculates folder sizes on demand, sorts by size, and supports auto-calculate setting", async () => {
+test("folder sizes can be recalculated and sorted while shown, then hidden and refreshed", async () => {
   const curDir = FileSystem.currentDir();
   const stamp = Date.now();
   const root = FileSystem.createDir(curDir + "\\.nsh", "folder-size-e2e-" + stamp);
@@ -1316,17 +1316,30 @@ test("calculates folder sizes on demand, sorts by size, and supports auto-calcul
     const largeFormatted = formatBytes(largeProps.totalBytes);
 
     const autoNested = FileSystem.createDir(autoRoot, "auto-sub");
-    FileSystem.copyEntries([curDir + "\\App.tsx"], autoNested);
-    const autoProps = await FileSystem.inspectProperties(autoNested);
-    const autoFormatted = formatBytes(autoProps.totalBytes);
+    const file = FileSystem.createDir(autoNested, "deep") + "\\example.txt";
+    FileSystem.writeTextFile(file, "1234567");
+    FileSystem.writeTextFile(autoRoot + "\\visible.txt", "abc");
 
-    const app = await open(APP_ENTRY, DESKTOP);
+    const app = await open(APP_ENTRY, {
+      ...DESKTOP,
+      storage: { "explorer.prefs.v1": JSON.stringify({ autoCalculateFolderSizes: true }) },
+      modules: {
+        "quick-search": {
+          "QuickSearch.statusAsync": () => ({
+            mode: "fallback", state: "ready", usnWatching: false, indexedVolumes: [],
+            serviceInstalled: false, serviceConnected: false, serviceUpdateAvailable: false,
+            indexedFiles: 0, indexedApps: 0, scanMs: 1, isElevated: false,
+          }),
+          "QuickSearch.configureIndex": () => {},
+        },
+      },
+    });
     await app.waitFor("App.tsx");
     await enterFolder(app, root);
     await app.waitFor("label:small-dir");
     await app.waitFor("label:large-dir");
 
-    // 1. Calculate all folder sizes via CommandBar Sort menu and verify same-folder selection
+    // Calculate all folder sizes via CommandBar Sort menu and verify same-folder selection
     // updates never cancel the in-flight scan before results arrive.
     await app.press("label:Sort");
     await app.waitFor("label:Calculate folder sizes");
@@ -1339,16 +1352,34 @@ test("calculates folder sizes on demand, sorts by size, and supports auto-calcul
     await app.press("label:large-dir");
     await app.waitFor(`1 selected (${largeFormatted})`);
 
-    // 3. Enable Auto-calculate folder sizes in Settings and verify auto-population
-    await app.keyboard.press("mod+,");
-    await app.waitFor("id:settings-view");
-    await app.type("id:settings-search-input", "folder size");
-    await app.waitFor("Auto-calculate folder sizes");
-    await app.press("label:Auto-calculate folder sizes");
-
+    const toggle = async () => {
+      await app.keyboard.press("mod+,");
+      await app.waitFor("id:settings-view");
+      await app.press("id:settings-nav-files");
+      await app.press("label:Show folder sizes");
+      await app.press("label:Close Settings tab");
+      await app.waitFor("label:auto-sub");
+    };
     await enterFolder(app, autoRoot);
     await app.waitFor("label:auto-sub");
-    await app.waitFor(autoFormatted);
+    await app.waitFor("7 B");
+    await toggle();
+    await app.waitFor("—");
+    expect(app.shows("7 B")).toBe(false);
+    await app.waitFor("3 B");
+    await app.press("label:auto-sub");
+    await app.waitFor("1 selected (—)");
+    await app.press("label:Sort");
+    await app.waitFor("label:Size");
+    expect(app.shows("label:Calculate folder sizes")).toBe(false);
+    await app.keyboard.press("escape");
+
+    // The listed folder keeps its mtime. No index or refresh command is available.
+    FileSystem.writeTextFile(file, "1234567890123");
+    expect((await FileSystem.inspectProperties(autoNested)).totalBytes).toBe(13);
+    await toggle();
+    await app.waitFor("13 B");
+    expect(app.shows("7 B")).toBe(false);
   } finally {
     FileSystem.deleteEntries([root, autoRoot]);
   }

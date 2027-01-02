@@ -1126,7 +1126,7 @@
       "desc": "Reopen your previously open folder tabs and split panes when VeloFiles launches."
     },
     "folderSizes": {
-      "title": "Auto-calculate folder sizes",
+      "title": "Show folder sizes",
       "desc": "Automatically calculate and show folder sizes in the file list."
     },
     "rememberFolderView": {

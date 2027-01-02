@@ -36,7 +36,7 @@ test("folder sizes use an active index and recover after a journal reset or old 
     await app.keyboard.press("mod+,");
     await app.waitFor("id:settings-view");
     await app.type("id:settings-search-input", "folder size");
-    await app.press("label:Auto-calculate folder sizes");
+    await app.press("label:Show folder sizes");
     await enterFolder(app, root);
     await app.waitFor("7 B");
     await app.waitUntil(() => reads >= 2);
@@ -76,10 +76,10 @@ test("folder size index reports live drive states separately from its Files swit
   await app.waitFor("Service Active");
   expect(app.shows("id:index-advanced")).toBe(false);
   expect(app.shows("id:index-service-action")).toBe(false);
-  expect(app.shows("label:Auto-calculate folder sizes")).toBe(false);
+  expect(app.shows("label:Show folder sizes")).toBe(false);
   await app.press("id:settings-nav-files");
   await app.waitFor("Automatically calculate and show folder sizes in the file list.");
-  await app.press("label:Auto-calculate folder sizes");
+  await app.press("label:Show folder sizes");
   await app.press("id:settings-nav-launcher");
   await app.waitFor("Ready (C:)");
   await app.waitFor("Preparing (F:)");
@@ -386,6 +386,8 @@ test("automatic folder sizes work independently when global search is disabled",
   const root = FileSystem.createDir(FileSystem.currentDir() + "\\.nsh", "sizes-local-" + Date.now());
   let reads = 0;
   const modes: string[] = [];
+  let indexedBytes = 211;
+  let newSessions = 0;
   try {
     const dir = FileSystem.createDir(root, "local-child");
     FileSystem.writeTextFile(FileSystem.createDir(dir, "deep") + "\\example.txt", "12345678901");
@@ -398,10 +400,11 @@ test("automatic folder sizes work independently when global search is disabled",
           "QuickSearch.configureIndex": (search: boolean, sizes: boolean) => { modes.push(String(search) + "/" + String(sizes)); },
           "QuickSearch.folderSizeChanges": (_drive: string, from: string) => {
             reads++;
+            if (!from) newSessions++;
             return { cursor: "sizes", reset: !from, keys: [], subtrees: [], mftReady: true };
           },
           "QuickSearch.folderSizeBatch": (_drive: string, paths: string[]) => ({
-            totals: paths.filter(p => p === dir).map(path => ({ path, bytes: 211, fileCount: 1 })),
+            totals: paths.filter(p => p === dir).map(path => ({ path, bytes: indexedBytes, fileCount: 1 })),
             deferred: [], checks: 1, rechecked: 0, denied: 0, unavailable: 0, checkMs: 1,
           }),
         },
@@ -422,11 +425,31 @@ test("automatic folder sizes work independently when global search is disabled",
     await app.keyboard.press("mod+,");
     await app.waitFor("id:settings-view");
     await app.type("id:settings-search-input", "folder size");
-    await app.waitFor("Auto-calculate folder sizes");
-    await app.press("label:Auto-calculate folder sizes");
+    await app.waitFor("Show folder sizes");
+    await app.press("label:Show folder sizes");
     await enterFolder(app, root);
     await app.waitFor("211 B");
     expect(reads > 0).toBe(true);
+
+    const toggleSizes = async () => {
+      await app.keyboard.press("mod+,");
+      await app.waitFor("id:settings-view");
+      await app.press("id:settings-nav-files");
+      await app.press("label:Show folder sizes");
+      await app.press("label:Close Settings tab");
+      await app.waitFor("label:local-child");
+    };
+    await toggleSizes();
+    await app.waitFor("—");
+    expect(app.shows("211 B")).toBe(false);
+    expect(modes[modes.length - 1]).toBe("false/false");
+    const before = newSessions;
+    // The directory mtime and journal ID stay the same across the switch.
+    indexedBytes = 317;
+    await toggleSizes();
+    await app.waitFor("317 B");
+    expect(newSessions > before).toBe(true);
+    expect(app.shows("211 B")).toBe(false);
     expect(modes.some((mode) => mode.startsWith("true/"))).toBe(false);
     expect(modes.includes("false/false")).toBe(true);
     expect(modes[modes.length - 1]).toBe("false/true");
@@ -491,8 +514,8 @@ test("ready MFT totals retry deferred paths and scan only missing subtrees", asy
     await app.keyboard.press("mod+,");
     await app.waitFor("id:settings-view");
     await app.type("id:settings-search-input", "folder size");
-    await app.waitFor("Auto-calculate folder sizes");
-    await app.press("label:Auto-calculate folder sizes");
+    await app.waitFor("Show folder sizes");
+    await app.press("label:Show folder sizes");
     await enterFolder(app, root);
     await app.waitFor("123 B");
     await app.waitFor("7 B");
@@ -570,7 +593,7 @@ for (const search of [false, true]) {
       await app.keyboard.press("mod+,");
       await app.waitFor("id:settings-view");
       await app.type("id:settings-search-input", "folder size");
-      await app.press("label:Auto-calculate folder sizes");
+      await app.press("label:Show folder sizes");
       await enterFolder(app, root);
       await app.waitFor("213 B");
       ready = true;

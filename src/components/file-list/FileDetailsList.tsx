@@ -6,6 +6,7 @@ import { FileSystem, type FileEntry } from "explorer-fs";
 import { displayEntryName, formatBytes, formatDate, kindLabel } from "../../format";
 import { t } from "../../i18n";
 import {
+  autoCalculateFolderSizes,
   clearSelection,
   clearTypeAhead,
   compactView,
@@ -345,6 +346,7 @@ export function FileDetailsList(props: {
                             >
                               {entry().isDir
                                 ? (() => {
+                                    if (!autoCalculateFolderSizes()) return "—";
                                     const cached = folderSizeFor(
                                       entry().path,
                                       entry().modifiedMs,

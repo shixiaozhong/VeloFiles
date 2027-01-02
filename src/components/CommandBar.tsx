@@ -9,6 +9,7 @@ import { localizedTagLabel, t } from "../i18n";
 import {
   activePane,
   addSelectedToShelf,
+  autoCalculateFolderSizes,
   calculateCurrentFolderSizes,
   canRedo,
   canUndo,
@@ -355,7 +356,7 @@ export function CommandBar() {
               onSelect={() => setGroupBy("size")}
             />
           </MenuSub>
-          <If when={!inArchive()}>
+          <If when={!inArchive() && autoCalculateFolderSizes()}>
             <>
               <MenuSeparator />
               <MenuItem

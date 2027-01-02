@@ -124,7 +124,7 @@ Get-FileHash .\VeloFiles-v*-windows-*-setup.exe -Algorithm SHA256
 
 The Windows installer sets up the index service and may ask for administrator approval. The portable build does not install a service on launch. Without the service or administrator access, search covers common user folders and folder sizes use recursive scans.
 
-Full-disk search is built in. Automatic folder sizes and Quick Launcher are optional. Turn on **Quick Launcher** to choose a global shortcut for its floating window. Turning it off leaves **Ctrl+K** available for full-disk search. If you disabled search in an earlier version, Settings keeps that choice until you select **Enable built-in search**. In **Settings → Search & Launcher → Index status**, check the search and folder size indexes, rebuild the index or clear the cache. **Install service**, **Update service** or **Repair service** appears only when needed.
+Full-disk search is built in. **Show folder sizes** and **Quick Launcher** are optional. Turn on **Quick Launcher** to choose a global shortcut for its floating window. Turning it off leaves **Ctrl+K** available for full-disk search. If you disabled search in an earlier version, Settings keeps that choice until you select **Enable built-in search**. In **Settings → Search & Launcher → Index status**, check the search and folder size indexes, rebuild the index or clear the cache. **Install service**, **Update service** or **Repair service** appears only when needed.
 
 </details>
 
