@@ -6,8 +6,7 @@
 
 **A fast, lightweight native Windows file explorer built with Native Shell (NSH) and Rust.**
 
-Tabs & dual panes · File Shelf · Quick Look · Pinyin search · Batch rename · Archive browsing · Cloud drives & WSL · Disk space analysis<br>
-**Plugins (preview)** — Add 3D model previews, batch image conversion and Git status badges with plugins.
+Tabs & dual panes · File Shelf · Quick Look · Instant search · Disk usage · Plugins
 
 English · [简体中文](README.zh-CN.md)
 
@@ -18,7 +17,7 @@ English · [简体中文](README.zh-CN.md)
 [![Built with](https://img.shields.io/badge/built%20with-NSH%20%2B%20Rust-F74C00)](docs/DEVELOPMENT.md)
 [![License: MIT](https://img.shields.io/badge/license-MIT-22C55E)](LICENSE)
 
-[Download for Windows](https://github.com/shixiaozhong/VeloFiles/releases/latest) · [Website](https://shixiaozhong.github.io/VeloFiles/) · [Features](#features) · [Screenshots](#screenshots) · [Plugins (preview)](#plugins) · [Development](docs/DEVELOPMENT.md) · [Changelog](CHANGELOG.md)
+[Download for Windows](https://github.com/shixiaozhong/VeloFiles/releases/latest) · [Website](https://shixiaozhong.github.io/VeloFiles/) · [Features](#features) · [Screenshots](#screenshots) · [Plugins](#plugins) · [Development](docs/DEVELOPMENT.md) · [Changelog](CHANGELOG.md)
 
 </div>
 
@@ -35,7 +34,7 @@ English · [简体中文](README.zh-CN.md)
 - **Batch rename** — Replace text across filenames or number a set of photos. Preview the new names and check for conflicts before applying changes.
 - **Archive browsing** — Browse ZIP, 7z and RAR archives like folders. Drag out just the files you want to extract.
 - **Disk space analysis** — See which folders take up the most space on a color-coded map, drill down to large files or scan for duplicates.
-- **[Plugins](#plugins) (preview)** — Use plugins to preview 3D models, convert images in batches or see Git status badges.
+- **[Plugins](#plugins)** — Use plugins to preview 3D models and PSD/RAW files, convert images in batches or see Git status badges.
 
 ## Screenshots
 
@@ -67,7 +66,7 @@ English · [简体中文](README.zh-CN.md)
 
 ## Plugins
 
-Plugin support is currently in development. The screenshot below shows the development build. Searching for `.stl` brings up **File Preview Extensions**, which lets you preview 3D models with Space.
+VeloFiles supports signed native plugins and reviewed [NSH UI extensions and hybrid plugins](docs/EXTENSIONS.md). Searching for `.stl` brings up **File Preview Extensions**, which lets you preview 3D models with Space.
 
 <p align="center">
   <a href="docs/shots/readme/plugins-en.png"><img src="docs/shots/readme/plugins-en.png" alt="Plugin list, search and category filters in Settings" width="560"></a>
@@ -79,6 +78,7 @@ Plugin support is currently in development. The screenshot below shows the devel
 | Plugin | What it does |
 | --- | --- |
 | [File Preview Extensions](plugins/file-preview-pack) | Inspect STL, OBJ, GLB, glTF and 3MF models. Preview XLSX, DOCX and JSONL with Space. |
+| [PSD & Camera RAW Preview](plugins/raw-psd-preview) | Preview PSD, PSB and supported camera RAW photos with Space, thumbnails and the details pane. |
 | [Git Integration](plugins/git-integration) | See file and folder status, the current branch and commits ahead or behind. |
 | [File Hasher & Verifier](plugins/file-hasher) | Calculate MD5, SHA-1, SHA-256 or SHA-512 and compare with a copied checksum. |
 | [Batch Image Converter & Optimizer](plugins/image-tools) | Convert or resize images in batches, adjust JPEG quality and strip EXIF metadata. |
@@ -94,8 +94,8 @@ Plugin support is currently in development. The screenshot below shows the devel
 <details>
 <summary>How do I install and monitor plugins?</summary>
 
-- Check response times, CPU and memory under **Activity**. Disable plugins under **Installed**.
-- Install plugins from **Settings → Plugins → Browse Plugins**. VeloFiles only installs and runs plugins signed by VeloFiles. Native processes run in Windows AppContainer. Reviewed [NSH UI extensions](docs/EXTENSIONS.md) share VeloFiles’ access. Review the requested access before installing.
+- Check response times, CPU, memory and I/O under **Activity**. Update or disable plugins under **Installed**.
+- Install plugins from **Settings → Plugins → Browse Plugins**, or install a signed `.vfplugin` package from disk. VeloFiles only installs and runs plugins signed by VeloFiles. Native processes run in Windows AppContainer. Reviewed [NSH UI extensions](docs/EXTENSIONS.md) share VeloFiles’ access. Review the requested access before installing.
 
 </details>
 
@@ -120,11 +120,20 @@ Get-FileHash .\VeloFiles-v*-windows-*-setup.exe -Algorithm SHA256
 ## FAQ
 
 <details>
-<summary>How do I search the entire drive?</summary>
+<summary>How do full-disk search and automatic folder sizes work?</summary>
 
-The Windows installer sets up the index service and may ask for administrator approval. The portable build does not install a service on launch. Without the service or administrator access, search covers common user folders and folder sizes use recursive scans.
+- **Index service** — The Windows installer sets up `VeloFilesIndexService`, sharing persistent NTFS and ReFS indexes between full-disk search and automatic folder sizes. The portable ZIP does not install a service on launch. Without the service or administrator access, search covers common user folders and folder sizes use recursive scans.
+- **Independent controls** — Full-disk search is built in, while **Show folder sizes** and **Quick Launcher** are optional. Turn on **Quick Launcher** to set a global shortcut for its floating window; turning it off leaves **Ctrl+K** available for full-disk search. Legacy profiles with search disabled stay off until you click **Enable built-in search**.
+- **Per-drive status & maintenance** — Open **Settings → Search & Launcher → Index status** to inspect each drive’s index state, rebuild the index, or clear saved snapshots. **Install service**, **Update service**, or **Repair service** appears only when needed.
 
-Full-disk search is built in. **Show folder sizes** and **Quick Launcher** are optional. Turn on **Quick Launcher** to choose a global shortcut for its floating window. Turning it off leaves **Ctrl+K** available for full-disk search. If you disabled search in an earlier version, Settings keeps that choice until you select **Enable built-in search**. In **Settings → Search & Launcher → Index status**, check the search and folder size indexes, rebuild the index or clear the cache. **Install service**, **Update service** or **Repair service** appears only when needed.
+</details>
+
+<details>
+<summary>How do I set VeloFiles as my default folder handler, use Win+E, or connect external apps?</summary>
+
+- Open **Settings → General → Startup & Windows integration** to turn on **Open folders with VeloFiles** and **Open VeloFiles with Win+E** (or **Also open VeloFiles for Win+E and File Explorer icon**). All integrations are per-user (zero UAC) and can be turned off anytime to restore File Explorer.
+- For **Win+E** to work after closing the window, keep **Keep running in background after closing window** enabled.
+- To let local tools running under your Windows account read open tab paths, open folders, or select files, enable **Allow navigation from other apps** in **Settings → General** (off by default).
 
 </details>
 
