@@ -21,14 +21,18 @@ pub(crate) struct Recovery {
     names_changed: Arc<AtomicBool>,
     retry_at: Instant,
     failures: u32,
+    started: Instant,
 }
 
 impl Recovery {
     fn retry(&mut self) {
         self.failures = self.failures.saturating_add(1);
-        #[cfg(feature = "service-tests")]
-        eprintln!("{} scheduling retry #{}", self.drive.root, self.failures);
-        self.retry_at = Instant::now() + Duration::from_secs((1 << self.failures.min(6)).min(60));
+        let delay = (1 << self.failures.min(6)).min(60);
+        self.retry_at = Instant::now() + Duration::from_secs(delay);
+        crate::diagnostics::record(
+            &self.drive.root,
+            format_args!("recovery=retry attempt={} delay_s={delay}", self.failures),
+        );
     }
 }
 
@@ -41,6 +45,10 @@ impl VolumeIndex {
             root: self.root.clone(),
             is_ntfs: self.refs_serial.is_none(),
         };
+        crate::diagnostics::record(
+            &self.root,
+            format_args!("recovery=start sizes_only={}", self.sizes_only),
+        );
         self.size_changes.reset();
         let mut slot = Self::pending_drive(drive, self.sizes_only, false);
         slot.recoveries = self.recoveries;
@@ -58,6 +66,7 @@ impl VolumeIndex {
             names_changed: Arc::default(),
             retry_at: Instant::now(),
             failures: 0,
+            started: Instant::now(),
         };
         if failed {
             state.retry();
@@ -91,6 +100,16 @@ impl VolumeIndex {
             // replay or traversal of the rebuilt volume under the corpus lock.
             if !state.names_changed.load(Ordering::Acquire) {
                 fresh.recoveries = self.recoveries.wrapping_add(1);
+                crate::diagnostics::record(
+                    &self.root,
+                    format_args!(
+                        "recovery=complete retries={} elapsed_ms={} files={} sizes_only={}",
+                        state.failures,
+                        state.started.elapsed().as_millis(),
+                        fresh.live_count,
+                        fresh.sizes_only
+                    ),
+                );
                 *self = fresh;
                 return;
             }

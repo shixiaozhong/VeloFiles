@@ -765,10 +765,17 @@ fn read_updates(vol: &mut VolumeIndex, mut replay: Option<&mut LayoutReplay<'_>>
             return None;
         };
 
-        if !journal_info(handle).is_some_and(|current| {
+        let journal = journal_info(handle);
+        if !journal.is_some_and(|current| {
             covers(&current, vol.journal_id, vol.next_usn)
                 && replay.as_ref().is_none_or(|r| r.until <= current.NextUsn)
         }) {
+            let reason = if journal.is_some() {
+                "gap"
+            } else {
+                "unavailable"
+            };
+            crate::diagnostics::record(&vol.root, format_args!("usn={reason} fs=ntfs"));
             unsafe {
                 let _ = CloseHandle(handle);
             }

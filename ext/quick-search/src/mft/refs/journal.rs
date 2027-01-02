@@ -281,7 +281,12 @@ pub(crate) fn poll(vol: &mut VolumeIndex) -> Option<usize> {
     let file = volume(&vol.root)?;
     let j = crate::ntfs::journal_info(handle(&file))?;
     let hint = root_handle(&vol.root)?;
-    if directory(&hint)?.0 != serial || !crate::ntfs::covers(&j, vol.journal_id, vol.next_usn) {
+    if directory(&hint)?.0 != serial {
+        crate::diagnostics::record(&vol.root, format_args!("usn=volume_changed fs=refs"));
+        return None;
+    }
+    if !crate::ntfs::covers(&j, vol.journal_id, vol.next_usn) {
+        crate::diagnostics::record(&vol.root, format_args!("usn=gap fs=refs"));
         return None;
     }
     if !vol.size_changes.active() {

@@ -3,6 +3,7 @@ import { createJobChannels } from "./jobChannels";
 import { FileSystem, type FileEntry } from "explorer-fs";
 import { QuickSearch } from "quick-search";
 import { signal } from "nsh";
+import { logInfo } from "../logger";
 
 export interface CachedFolderSize {
   bytes: number;
@@ -35,10 +36,28 @@ const checking = new Map<string, Promise<boolean>>();
 const requests = new Map<string, object>();
 const warming = new Map<string, { root: string; resume: () => void }>();
 // Per-session diagnostics with no file names or directory paths.
-let lastSizeQuery: {
+interface SizeQuery {
   requested: number; hits: number; misses: number; deferred: number; exhausted: number;
   checks: number; rechecked: number; denied: number; unavailable: number; checkMs: number; elapsedMs: number; failed: boolean;
-} | undefined;
+}
+let lastSizeQuery: SizeQuery | undefined;
+const loggedAt = new Map<string, number>();
+
+// One summary per drive and outcome every 30 seconds at most. Only the
+// drive letter and aggregate counters leave the calculation job.
+function logSizeQuery(root: string | undefined, reason: string, scans: number, query?: SizeQuery) {
+  if (!scans && !query) return;
+  const drive = root?.match(/^[a-z]:/i)?.[0].toUpperCase() ?? "other";
+  const key = drive + reason;
+  const now = Date.now();
+  if (now - (loggedAt.get(key) ?? 0) < 30_000) return;
+  loggedAt.set(key, now);
+  logInfo("folderSizes", JSON.stringify({
+    drive, reason, scans, ...query,
+    hitPercent: query?.requested ? Math.round(query.hits * 1000 / query.requested) / 10 : undefined,
+  }));
+}
+
 export function folderSizeDiagnostics() {
   return lastSizeQuery && { ...lastSizeQuery };
 }
@@ -321,6 +340,7 @@ export function cleanupFolderSizeJobs() {
   checking.clear();
   changedDuringScan.clear();
   incompleteKeys.clear();
+  loggedAt.clear();
   channels.stopAll();
   calculatingKeyCounts.clear();
   _calculatingPaths.set({});
@@ -349,7 +369,8 @@ export function calculateFolderSizes(
     return;
   }
   if (force) invalidateFolderSizesForPaths(dirs.map((d) => d.path));
-  startScan(dirs, channel, force, !!options?.automatic);
+  const scans = startScan(dirs, channel, force, !!options?.automatic);
+  if (options?.automatic && scans) logSizeQuery(root, "no_index", scans);
 }
 
 type Viewport = () => string[];
@@ -379,7 +400,10 @@ async function calculateIndexed(dirs: FileEntry[], root: string, channel: string
   const synced = await syncVolume(root);
   if (requests.get(channel) !== ticket) return;
   const resolved = new Set<string>();
+  let query: SizeQuery | undefined;
+  let reason = synced ? "not_ready" : "no_cursor";
   if (synced && layouts.has(root)) {
+    reason = "indexed";
     const revision = cacheRevision;
     const queue = new Map<string, number>();
     const later = new Map<string, number>();
@@ -404,7 +428,10 @@ async function calculateIndexed(dirs: FileEntry[], root: string, channel: string
       try {
         const batch = await QuickSearch.folderSizeBatch(root, [...candidates.keys()], extended);
         if (requests.get(channel) !== ticket) return;
-        if (revision !== cacheRevision || cursor !== cursors.get(root)) break;
+        if (revision !== cacheRevision || cursor !== cursors.get(root)) {
+          reason = "invalidated";
+          break;
+        }
         checks += batch.checks;
         rechecked += batch.rechecked;
         denied += batch.denied;
@@ -431,10 +458,13 @@ async function calculateIndexed(dirs: FileEntry[], root: string, channel: string
       }
     }
     if (requested) {
-      lastSizeQuery = {
+      query = {
         requested, hits: resolved.size, misses: requested - resolved.size, deferred, exhausted,
         checks, rechecked, denied, unavailable, checkMs, elapsedMs: Date.now() - started, failed,
       };
+      lastSizeQuery = query;
+      if (failed) reason = "query_failed";
+      else if (reason === "indexed" && query.misses) reason = "partial";
     }
     if (resolved.size && requests.get(channel) === ticket) void syncVolume(root);
   }
@@ -443,6 +473,7 @@ async function calculateIndexed(dirs: FileEntry[], root: string, channel: string
   // Never rescan those paths only because the display cache is bounded.
   const remaining = resolved.size ? dirs.filter(d => !resolved.has(d.path)) : dirs;
   const scheduled = startScan(remaining, channel, false, true, synced && cursors.has(root) ? root : undefined);
+  logSizeQuery(root, reason, scheduled ?? 0, query);
   if (scheduled && synced && !layouts.has(root)) {
     // Only replace an automatic scan owned by this pane. Completed entries
     // stay cached and a manual recalculation always wins.
@@ -566,5 +597,5 @@ function startScan(
       if (jobId !== undefined) FileSystem.releaseFolderSizeJob(jobId);
     },
   });
-  return true;
+  return queuedDirs.length;
 }

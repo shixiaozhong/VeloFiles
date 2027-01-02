@@ -445,6 +445,7 @@ test("ready MFT totals retry deferred paths and scan only missing subtrees", asy
   const extra = new Set<string>();
   let largestBatch = 0;
   const hints: boolean[] = [];
+  const summaries: string[] = [];
   try {
     for (let i = 0; i < 260; i++) {
       extra.add(FileSystem.createDir(root, "zz-extra-" + i));
@@ -455,6 +456,11 @@ test("ready MFT totals retry deferred paths and scan only missing subtrees", asy
     const app = await open(APP_ENTRY, {
       ...DESKTOP,
       modules: {
+        "os-shell": {
+          "OsShell.writeLog": (_level: string, scope: string, message: string) => {
+            if (scope === "folderSizes") summaries.push(message);
+          },
+        },
         "quick-search": {
           "QuickSearch.statusAsync": () => ({ ...connected, serviceUpdateAvailable: false }),
           "QuickSearch.configureIndex": (_search: boolean, enabled: boolean) => { hints.push(enabled); },
@@ -494,6 +500,11 @@ test("ready MFT totals retry deferred paths and scan only missing subtrees", asy
     expect(hints[hints.length - 1]).toBe(true);
     expect(visited.size).toBe(260);
     expect(largestBatch).toBe(256);
+    const summary = summaries.map(line => JSON.parse(line)).find(row => row.requested === 262);
+    expect(summary?.hits).toBe(261);
+    expect(summary?.scans).toBe(1);
+    expect(summary?.hitPercent).toBe(99.6);
+    expect(summaries.some(line => line.includes("layout-hit") || line.includes("mft-sizes-"))).toBe(false);
     await app.press("label:Sort by Size");
     await app.press("label:layout-hit");
     await app.waitFor("1 selected (123 B)");
@@ -502,74 +513,77 @@ test("ready MFT totals retry deferred paths and scan only missing subtrees", asy
   }
 });
 
-test("a directory notification lets a ready index take over pending automatic work", async () => {
-  const root = FileSystem.createDir(FileSystem.currentDir() + "\\.nsh", "size-handoff-" + Date.now());
-  const finished = FileSystem.createDir(root, "completed-child");
-  const pending = FileSystem.createDir(root, "pending-child");
-  let ready = false;
-  let released = false;
-  let requestedCompleted = false;
-  let sent = false;
-  let id = -1;
-  try {
-    const app = await open(APP_ENTRY, {
-      ...DESKTOP,
-      modules: {
-        "quick-search": {
-          "QuickSearch.statusAsync": () => ({ ...connected, serviceUpdateAvailable: false }),
-          "QuickSearch.folderSizeChanges": (_drive: string, cursor: string) => ({
-            cursor: "handoff", reset: !cursor, keys: [], subtrees: [], mftReady: ready,
-          }),
-          "QuickSearch.folderSizeBatch": (_drive: string, paths: string[]) => {
-            if (paths.includes(finished)) requestedCompleted = true;
-            return {
-              totals: paths.includes(pending) ? [{ path: pending, bytes: 417, fileCount: 2 }] : [],
-              deferred: [], checks: 1, denied: 0, rechecked: 0, unavailable: 0, checkMs: 1,
-            };
+for (const search of [false, true]) {
+  test((search ? "combined" : "sizes only") + " directory notifications let a ready index take over pending work", async () => {
+    const root = FileSystem.createDir(FileSystem.currentDir() + "\\.nsh", "size-handoff-" + Date.now());
+    const finished = FileSystem.createDir(root, "completed-child");
+    const pending = FileSystem.createDir(root, "pending-child");
+    let ready = false;
+    let released = false;
+    let requestedCompleted = false;
+    let sent = false;
+    let id = -1;
+    try {
+      const app = await open(APP_ENTRY, {
+        ...DESKTOP,
+        storage: { "explorer.prefs.v1": JSON.stringify({ quickSearchEnabled: search }) },
+        modules: {
+          "quick-search": {
+            "QuickSearch.statusAsync": () => ({ ...connected, serviceUpdateAvailable: false }),
+            "QuickSearch.folderSizeChanges": (_drive: string, cursor: string) => ({
+              cursor: "handoff", reset: !cursor, keys: [], subtrees: [], mftReady: ready,
+            }),
+            "QuickSearch.folderSizeBatch": (_drive: string, paths: string[]) => {
+              if (paths.includes(finished)) requestedCompleted = true;
+              return {
+                totals: paths.includes(pending) ? [{ path: pending, bytes: 417, fileCount: 2 }] : [],
+                deferred: [], checks: 1, denied: 0, rechecked: 0, unavailable: 0, checkMs: 1,
+              };
+            },
+          },
+          "explorer-fs": {
+            "FileSystem.startIndexedFolderSizeJob": (paths: string[]) => {
+              const handle = FileSystem.startIndexedFolderSizeJob(paths);
+              if (paths.includes(pending)) {
+                id = handle;
+              }
+              return handle;
+            },
+            "FileSystem.pollFolderSizeJob": (job: number) => {
+              const first = job === id && !sent;
+              if (first) sent = true;
+              return {
+                jobId: job, totalFolders: 2, completedFolders: 1,
+                newlyCompleted: first ? [{ path: finished, bytes: 213, fileCount: 1 }] : [],
+                cancelled: false, done: job !== id,
+              };
+            },
+            "FileSystem.releaseFolderSizeJob": (job: number) => {
+              if (job === id) released = true;
+              FileSystem.releaseFolderSizeJob(job);
+            },
           },
         },
-        "explorer-fs": {
-          "FileSystem.startIndexedFolderSizeJob": (paths: string[]) => {
-            const handle = FileSystem.startIndexedFolderSizeJob(paths);
-            if (paths.includes(pending)) {
-              id = handle;
-            }
-            return handle;
-          },
-          "FileSystem.pollFolderSizeJob": (job: number) => {
-            const first = job === id && !sent;
-            if (first) sent = true;
-            return {
-              jobId: job, totalFolders: 2, completedFolders: 1,
-              newlyCompleted: first ? [{ path: finished, bytes: 213, fileCount: 1 }] : [],
-              cancelled: false, done: job !== id,
-            };
-          },
-          "FileSystem.releaseFolderSizeJob": (job: number) => {
-            if (job === id) released = true;
-            FileSystem.releaseFolderSizeJob(job);
-          },
-        },
-      },
-    });
-    await app.waitFor("App.tsx");
+      });
+      await app.waitFor("App.tsx");
 
-    await app.keyboard.press("mod+,");
-    await app.waitFor("id:settings-view");
-    await app.type("id:settings-search-input", "folder size");
-    await app.press("label:Auto-calculate folder sizes");
-    await enterFolder(app, root);
-    await app.waitFor("213 B");
-    ready = true;
-    FileSystem.writeTextFile(root + "\\pulse.txt", "changed");
-    await app.waitFor("417 B", { timeout: 2400 });
-    await app.waitFor("213 B");
-    expect(released).toBe(true);
-    expect(requestedCompleted).toBe(false);
-  } finally {
-    FileSystem.deleteEntries([root]);
-  }
-});
+      await app.keyboard.press("mod+,");
+      await app.waitFor("id:settings-view");
+      await app.type("id:settings-search-input", "folder size");
+      await app.press("label:Auto-calculate folder sizes");
+      await enterFolder(app, root);
+      await app.waitFor("213 B");
+      ready = true;
+      FileSystem.writeTextFile(root + "\\pulse.txt", "changed");
+      await app.waitFor("417 B", { timeout: 2400 });
+      await app.waitFor("213 B");
+      expect(released).toBe(true);
+      expect(requestedCompleted).toBe(false);
+    } finally {
+      FileSystem.deleteEntries([root]);
+    }
+  });
+}
 
 for (const launcher of [false, true]) {
   test((launcher ? "Quick Launcher" : "Ctrl+K") + " repeats the active query after drive recovery", async () => {

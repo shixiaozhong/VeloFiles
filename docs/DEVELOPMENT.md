@@ -34,7 +34,7 @@ nsh run
 
 `scripts/package-windows.ps1` embeds `scripts/index-service.iss` into Inno Setup. After copying files, the installer runs the bundled helper. Updates reuse backup, startup verification and rollback. The uninstaller checks ownership so an obsolete copy cannot remove a service managed from another location. An elevated setup reuses its privileges. Interactive setup can request UAC. Unelevated silent installs and removals skip machine service operations, so run unattended deployments elevated. Declining elevation leaves local features available.
 
-Inno records the installed directory and attempted app release for the current user. After a whole-app ZIP update, the first use of indexing checks the managed service and attempts an applicable update once. Release identity suppresses repeated prompts. Service versions determine upgrade order. Portable copies and development hosts do not install automatically. A successful manual takeover by either clears the installer ownership marker. Failure to commit the ownership change rolls back the image. Automatic upgrades check the recorded helper path before elevation and again under the setup lock. Only the recorded installer can remove the service during uninstall. Index status provides repair, rebuild and snapshot cleanup. Running indexes can recreate snapshots after changes.
+Inno records the installed directory and attempted service release (`service-<version>/<build>`) for the current user. After a whole-app ZIP update, the first use of indexing checks the managed service and attempts an applicable update once. Release identity suppresses repeated prompts. Service versions determine upgrade order. Portable copies and development hosts do not install automatically. A successful manual takeover by either clears the installer ownership marker. Failure to commit the ownership change rolls back the image. Automatic upgrades check the recorded helper path before elevation and again under the setup lock. Only the recorded installer can remove the service during uninstall. Index status provides repair, rebuild and snapshot cleanup. Running indexes can recreate snapshots after changes.
 
 Search runs by default after preferences load. A saved `quickSearchEnabled: false` stays in effect until the user explicitly enables built-in search in Settings. Other profiles omit the legacy key on save. The table describes internal session modes.
 
@@ -63,9 +63,17 @@ cargo-fast test --release --locked --offline --manifest-path ext/quick-search/Ca
 
 ### Index service releases
 
-The client and service share [`BUNDLED_SERVICE_VERSION`](../ext/quick-search/src/service_ipc.rs), starting at `1.0.0`. Bump it when a release needs to replace the installed service. Rebuild the service and app from the same source. Leave it unchanged for UI or app version changes. The client compares file contents only for a connected legacy service without a usable version.
+The client, service and installer read [service-release.txt](../ext/quick-search/service-release.txt). Compare the semantic version first, then the independent service build number. For example, `1.0.0/1` supersedes a legacy `1.0.0` without a build number (treated as zero). If the connected service has no usable version, the client compares binaries. Advance the service build only for a release that needs to replace the service. Rebuilding or changing the app version alone leaves it unchanged. Rebuild both components from the same source.
 
-Setup backs up the old image, keeps the Windows service registration and checks that the replacement is running and reports the expected version over the pipe. Index construction can finish later. On failure, setup attempts to restore the old image and running state. Run `cargo-fast test --manifest-path ext/quick-search/Cargo.toml` and `nsh test tests/indexService.test.tsx` to exercise these paths with temporary files and simulated services.
+After verifying the pipe handshake, setup records the release in `VeloFilesIndexService.release` next to the installed service. This protects a stopped service from downgrade. Older installations without the file rely on the running service's report. Rollback restores the previous marker.
+
+Setup backs up the old image, keeps the Windows service registration and checks that the replacement is running and reports the expected version and build over the pipe. Index construction can finish later. On failure, setup attempts to restore the old image and running state. Run `cargo-fast test --manifest-path ext/quick-search/Cargo.toml` and `nsh test tests/indexService.test.tsx` to exercise these paths with temporary files and simulated services.
+
+### Index diagnostics
+
+Directory notifications refresh automatic sizes even in size-only mode. A three-second foreground poll covers missed changes. The app records folder size hits and scheduled recursive scans in `%LOCALAPPDATA%\VeloFiles\logs\velofiles.log` at most once per drive and outcome every 30 seconds.
+
+Check `%LOCALAPPDATA%\VeloFiles\logs\index.log` under the indexing account (typically LocalSystem for the service). Entries include Unix time in milliseconds, service release, drive, snapshot outcomes, build times and USN recovery milestones. The logger omits file names and full paths, rotates at 512 KiB and keeps one backup. With `service-tests`, diagnostics go to stderr.
 
 ### Upgrading an existing checkout from NSH 0.11.1
 

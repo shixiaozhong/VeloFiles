@@ -219,8 +219,11 @@ fn load(path: &Path, root: &str, p: Point, active: &dyn Fn() -> bool) -> Option<
         let from = i64::from_le_bytes(take(&mut data)?);
         count = u32::from_le_bytes(take(&mut data)?);
         let pos = u32::from_le_bytes(take(&mut data)?);
-        if !p.covers(journal, from)
-            || pos != volume.live_count
+        if !p.covers(journal, from) {
+            crate::diagnostics::record(root, format_args!("usn=gap source=search_snapshot"));
+            return None;
+        }
+        if pos != volume.live_count
             || count == 0
             || count > MAX_RECORDS
             || count as u64 > meta.len() / 15
@@ -338,14 +341,24 @@ fn prepare(
     }
     let checkpoint = Point::current(drive);
     let path = checkpoint.and_then(Point::path);
+    let mut log = crate::diagnostics::Snapshot::new(&drive.root, "search");
+    if force {
+        log.outcome = "forced";
+    } else if let Some(path) = &path {
+        log.reading(path);
+    } else if checkpoint.is_some() {
+        log.outcome = "cache_unavailable";
+    }
     if !force
         && let (Some(point), Some(path)) = (checkpoint, path.as_deref())
         && let Some(mut v) = load(path, &drive.root, point, active)
     {
+        log.outcome = "replay_failed";
         let from = v.next_usn;
         if let Some(now) = Point::current(drive).filter(|p| p.serial == point.serial)
             && let Some(applied) = catch_up(&mut v, now, active)
         {
+            log.outcome = "restored";
             // Avoid rewriting the full index for short tails, including the
             // journal events caused by the snapshot's own atomic rename.
             if (applied >= 4096 || v.next_usn - from >= 8 * 1024 * 1024)
@@ -364,8 +377,10 @@ fn prepare(
         }
     }
     if !active() {
+        log.outcome = "cancelled";
         return Err("Index generation cancelled".into());
     }
+    drop(log);
     let v = ntfs::scan_active(drive, sizes, active)?;
     let checkpoint = checkpoint
         .filter(|p| p.covers(v.journal_id, p.next) && v.next_usn >= p.next && v.unique_ids());
@@ -392,7 +407,28 @@ pub(crate) fn load_volumes(
     let prepared: Vec<_> = std::thread::scope(|scope| {
         let threads: Vec<_> = drives
             .iter()
-            .map(|drive| scope.spawn(move || prepare(drive, sizes, force, active)))
+            .map(|drive| {
+                scope.spawn(move || {
+                    let start = std::time::Instant::now();
+                    let result = prepare(drive, sizes, force, active);
+                    let outcome = if !active() {
+                        "cancelled"
+                    } else if result.is_ok() {
+                        "prepared"
+                    } else {
+                        "failed"
+                    };
+                    crate::diagnostics::record(
+                        &drive.root,
+                        format_args!(
+                            "search={outcome} elapsed_ms={} files={}",
+                            start.elapsed().as_millis(),
+                            result.as_ref().map_or(0, |p| p.volume.live_count)
+                        ),
+                    );
+                    result
+                })
+            })
             .collect();
         threads
             .into_iter()

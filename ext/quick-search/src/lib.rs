@@ -9,6 +9,8 @@
 
 mod apps;
 mod calc;
+#[cfg(windows)]
+mod diagnostics;
 mod elevation;
 mod fallback;
 mod index;
@@ -66,9 +68,10 @@ pub mod svc_runtime {
     #[cfg(windows)]
     pub use crate::service_ipc::owns_service;
     pub use crate::service_ipc::{
-        BUNDLED_SERVICE_VERSION, LEGACY_SERVICE_NAME, PIPE_NAME, PipeHit, PipeRequest,
-        PipeResponse, SERVICE_DISPLAY_NAME, SERVICE_NAME, SetupFailure, installed_service_exe_path,
-        legacy_service_exe_path, parse_semver_tuple, send_request,
+        BUNDLED_SERVICE_BUILD, BUNDLED_SERVICE_VERSION, LEGACY_SERVICE_NAME, PIPE_NAME, PipeHit,
+        PipeRequest, PipeResponse, SERVICE_DISPLAY_NAME, SERVICE_NAME, SERVICE_RELEASE,
+        SetupFailure, compare_service_release, installed_service_exe_path, legacy_service_exe_path,
+        parse_semver_tuple, send_request,
     };
     pub use crate::size_changes::volume_changes;
     pub use crate::volume::VolumeIndex;
@@ -556,6 +559,7 @@ mod tests {
             error: None,
             filtered_search: true,
             service_version: Some(service_ipc::BUNDLED_SERVICE_VERSION.to_owned()),
+            service_build: Some(service_ipc::BUNDLED_SERVICE_BUILD),
         };
         let raw_resp = serde_json::to_string(&resp).expect("serialize resp");
         let parsed_resp: PipeResponse = serde_json::from_str(&raw_resp).expect("deserialize resp");

@@ -83,7 +83,8 @@ function Invoke-IndexFixture([string]$Path) {
 }
 Invoke-IndexFixture (Join-Path $work 'simulated.exe')
 $managed=Get-ItemProperty -LiteralPath "HKCU:\$mockKey"
-if ($managed.Directory -ne $app -or !$managed.Attempt) {throw 'Missing managed update marker'}
+$release = (Get-Content -LiteralPath (Join-Path $repoRoot "ext/quick-search/service-release.txt") -Raw).Trim()
+if ($managed.Directory -ne $app -or $managed.Attempt -ne "service-$release") {throw 'Missing managed update marker'}
 Invoke-IndexFixture (Join-Path $work 'simulated.exe')
 Invoke-IndexFixture (Join-Path $app 'unins000.exe')
 if ((Get-Content $log) -join ',' -ne '--install-managed,--install-managed,--uninstall-managed') {throw 'Wrong hook order'}

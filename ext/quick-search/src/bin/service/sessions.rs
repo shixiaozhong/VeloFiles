@@ -56,6 +56,7 @@ impl SharedService {
             usn_watching: guard.usn_watching,
             error: guard.error.clone(),
             filtered_search: true,
+            service_build: Some(quick_search::svc_runtime::BUNDLED_SERVICE_BUILD),
             service_version: Some(quick_search::svc_runtime::BUNDLED_SERVICE_VERSION.to_owned()),
         }
     }

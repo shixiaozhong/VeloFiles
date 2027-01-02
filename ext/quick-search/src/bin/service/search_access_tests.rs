@@ -240,6 +240,7 @@ fn live_journal_recovery() {
                 indexed_volumes,
                 resyncing_volumes,
                 indexed_files,
+                service_build,
                 ..
             } = exchange(
                 &svc,
@@ -252,6 +253,10 @@ fn live_journal_recovery() {
             else {
                 panic!("bad session")
             };
+            assert_eq!(
+                service_build,
+                Some(quick_search::svc_runtime::BUNDLED_SERVICE_BUILD)
+            );
             if search
                 && state == "ready"
                 && partial_epoch.get().is_none()

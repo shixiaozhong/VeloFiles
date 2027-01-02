@@ -190,8 +190,27 @@ impl<I: Backend<S>, S: Copy + Send + Sync + 'static> State<I, S> {
                     .spawn(move || {
                         windows::background();
                         let active = || weak.strong_count() != 0;
-                        let snapshot =
-                            load_one_at_a_time(active, || I::load(&root, journal, next, &active));
+                        let queued = Instant::now();
+                        let snapshot = load_one_at_a_time(active, || {
+                            let start = Instant::now();
+                            let table = I::load(&root, journal, next, &active);
+                            let outcome = if !active() {
+                                "cancelled"
+                            } else if table.is_some() {
+                                "ready"
+                            } else {
+                                "failed"
+                            };
+                            crate::diagnostics::record(
+                                &root,
+                                format_args!(
+                                    "sizes={outcome} queue_ms={} elapsed_ms={}",
+                                    start.duration_since(queued).as_millis(),
+                                    start.elapsed().as_millis()
+                                ),
+                            );
+                            table
+                        });
                         if let Some(slot) = weak.upgrade() {
                             let _ = slot.set(snapshot.map(|t| Arc::new(RwLock::new(t))));
                         }

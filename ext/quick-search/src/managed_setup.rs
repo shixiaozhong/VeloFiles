@@ -41,16 +41,16 @@ fn should_update(
     release: &str,
     attempt: Option<&str>,
     running: Option<&str>,
+    build: Option<u32>,
     compatible: bool,
     differs: bool,
 ) -> bool {
     if attempt == Some(release) || !differs {
         return false;
     }
-    let current = parse_semver_tuple(BUNDLED_SERVICE_VERSION);
-    match (current, running.and_then(parse_semver_tuple)) {
-        (Some(b), Some(r)) => b > r || (b == r && !compatible),
-        _ => !compatible,
+    match running.and_then(|v| compare_service_release(v, build)) {
+        Some(order) => order.is_gt() || (order.is_eq() && !compatible),
+        None => !compatible,
     }
 }
 
@@ -58,13 +58,7 @@ fn upgrade() -> Option<()> {
     if !installed_copy() || !is_service_installed() {
         return None;
     }
-    let manifest: serde_json::Value =
-        serde_json::from_str(include_str!("../../../nsh.json")).ok()?;
-    let release = format!(
-        "{}/{}",
-        manifest["version"].as_str()?,
-        manifest["build"].as_u64()?
-    );
+    let release = format!("service-{SERVICE_RELEASE}");
     let attempt = read(w!("Attempt"));
     if attempt.as_ref() == Some(&release) {
         return None;
@@ -74,12 +68,13 @@ fn upgrade() -> Option<()> {
     if !asset.is_file() || !owns_service(&installed, &asset) {
         return None;
     }
-    let (version, compatible) = match send_request(&PipeRequest::Ping).ok()? {
+    let (version, build, compatible) = match send_request(&PipeRequest::Ping).ok()? {
         PipeResponse::Status {
             service_version,
+            service_build,
             filtered_search,
             ..
-        } => (service_version, filtered_search),
+        } => (service_version, service_build, filtered_search),
         PipeResponse::Error { .. } => {
             // The original protocol has no passive status probe. Only
             // attach to a legacy search service when search was enabled.
@@ -87,7 +82,9 @@ fn upgrade() -> Option<()> {
                 return None;
             }
             let PipeResponse::Status {
-                service_version, ..
+                service_version,
+                service_build,
+                ..
             } = send_request(&PipeRequest::Status {
                 folder_sizes: false,
             })
@@ -95,7 +92,7 @@ fn upgrade() -> Option<()> {
             else {
                 return None;
             };
-            (service_version, false)
+            (service_version, service_build, false)
         }
         _ => return None,
     };
@@ -103,6 +100,7 @@ fn upgrade() -> Option<()> {
         &release,
         attempt.as_deref(),
         version.as_deref(),
+        build,
         compatible,
         files_differ(&asset, &installed),
     ) {
@@ -140,26 +138,34 @@ fn zip_and_portable_maintenance_policy() {
     assert!(matches_install(exe, Some(r"F:\Apps")));
     assert!(!matches_install(exe, None));
     assert!(!matches_install(exe, Some(r"F:\Extracted")));
-    assert!(should_update("2/1", Some("1/1"), Some("0.1.0"), true, true));
-    assert!(!should_update(
-        "2/1",
-        Some("2/1"),
-        Some("0.1.0"),
-        true,
-        true
-    ));
-    assert!(!should_update("2/1", None, Some("999.0.0"), false, true));
-    assert!(!should_update(
-        "2/1",
-        None,
-        Some(BUNDLED_SERVICE_VERSION),
-        true,
-        true
-    ));
+    let v = Some(BUNDLED_SERVICE_VERSION);
+    let b = Some(BUNDLED_SERVICE_BUILD);
     assert!(should_update(
-        "2/1",
+        "new",
+        Some("old"),
+        Some("0.1.0"),
         None,
-        Some(BUNDLED_SERVICE_VERSION),
+        true,
+        true
+    ));
+    assert!(!should_update("new", Some("new"), v, None, true, true));
+    assert!(!should_update(
+        "new",
+        None,
+        Some("999.0.0"),
+        None,
+        false,
+        true
+    ));
+    assert!(should_update("new", None, v, None, true, true));
+    assert!(!should_update("new", None, v, None, true, false));
+    assert!(!should_update("new", None, v, b, true, true));
+    assert!(should_update("new", None, v, b, false, true));
+    assert!(!should_update(
+        "new",
+        None,
+        v,
+        Some(BUNDLED_SERVICE_BUILD + 1),
         false,
         true
     ));

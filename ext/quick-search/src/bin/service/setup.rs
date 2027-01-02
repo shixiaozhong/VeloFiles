@@ -1,9 +1,10 @@
 //! Elevated setup. Keep the existing SCM registration and a recoverable copy of the old image
 //! until the replacement answers on the pipe. Index construction can finish later.
 use quick_search::svc_runtime::{
-    BUNDLED_SERVICE_VERSION, LEGACY_SERVICE_NAME, PipeRequest, PipeResponse, SERVICE_DISPLAY_NAME,
-    SERVICE_NAME, SetupFailure as Failure, installed_service_exe_path, legacy_service_exe_path,
-    owns_service, send_request,
+    BUNDLED_SERVICE_BUILD, BUNDLED_SERVICE_VERSION, LEGACY_SERVICE_NAME, PipeRequest, PipeResponse,
+    SERVICE_DISPLAY_NAME, SERVICE_NAME, SERVICE_RELEASE, SetupFailure as Failure,
+    compare_service_release, installed_service_exe_path, legacy_service_exe_path, owns_service,
+    send_request,
 };
 use std::fs::{self, File, OpenOptions};
 use std::os::windows::{fs::OpenOptionsExt, process::CommandExt};
@@ -131,8 +132,8 @@ fn start(expected: Option<&str>) -> Result {
     if wait_until(|| {
         matches!(state(), Ok(Some(SERVICE_RUNNING)))
             && matches!(health(expected),
-                Ok(PipeResponse::Status { service_version, filtered_search, .. })
-                    if expected.is_none() || (filtered_search && service_version.as_deref() == expected))
+                Ok(PipeResponse::Status { service_version, service_build, filtered_search, .. })
+                    if expected.is_none() || (filtered_search && service_version.as_deref() == expected && service_build == Some(BUNDLED_SERVICE_BUILD)))
     }) {
         Ok(())
     } else {
@@ -159,15 +160,28 @@ fn cleanup_legacy_service() {
 }
 
 fn newer_service() -> bool {
-    use quick_search::svc_runtime::parse_semver_tuple;
-    let Ok(PipeResponse::Status {
-        service_version: Some(v),
-        ..
-    }) = send_request(&PipeRequest::Ping)
-    else {
-        return false;
+    matches!(send_request(&PipeRequest::Ping), Ok(PipeResponse::Status {
+        service_version: Some(version), service_build, ..
+    }) if compare_service_release(&version, service_build).is_some_and(|o| o.is_lt()))
+}
+
+// A stopped service has no pipe. Preserve the verified release with its
+// image so repair cannot silently replace a newer build with an older one.
+fn previous_release(target: &Path) -> Result<Option<String>> {
+    if !target.is_file() {
+        return Ok(None);
+    }
+    let release = match fs::read_to_string(target.with_extension("release")) {
+        Ok(value) => value,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        _ => return Err(Failure::Stage),
     };
-    parse_semver_tuple(&v) > parse_semver_tuple(BUNDLED_SERVICE_VERSION)
+    let (version, build) = release.split_once('/').ok_or(Failure::Stage)?;
+    let build = build.parse().map_err(|_| Failure::Stage)?;
+    if compare_service_release(version, Some(build)).is_none_or(|o| o.is_lt()) {
+        return Err(Failure::Stage);
+    }
+    Ok(Some(release))
 }
 
 pub fn run(action: &str) -> Result {
@@ -248,19 +262,19 @@ fn uninstall_image(target: &Path, service: &mut impl Service) -> Result {
         return Err(Failure::Uninstall);
     }
     remove_file(&target.with_extension("previous"))?;
+    remove_file(&target.with_extension("release"))?;
     remove_file(&target.with_extension("owner"))
 }
 
-fn publish_owner(source: &Path, target: &Path) -> Result {
+fn publish_marker(target: &Path, extension: &str, value: &str) -> Result {
     use std::io::Write;
-    let path = source.to_str().ok_or(Failure::Stage)?;
     let staged = target.with_extension("new");
     let mut file = File::create_new(&staged).map_err(|_| Failure::Stage)?;
     let write = file
-        .write_all(path.as_bytes())
+        .write_all(value.as_bytes())
         .and_then(|_| file.sync_all());
     drop(file);
-    if write.is_err() || fs::rename(&staged, target.with_extension("owner")).is_err() {
+    if write.is_err() || fs::rename(&staged, target.with_extension(extension)).is_err() {
         let _ = remove_file(&staged);
         return Err(Failure::Stage);
     }
@@ -275,6 +289,8 @@ fn install_image(
 ) -> Result {
     let staged = target.with_extension("new");
     let previous = target.with_extension("previous");
+    let old_release = previous_release(target)?;
+    let mut marked = false;
     // Fail before interrupting a working service on disk-full or copy errors.
     let copy = |src: &Path, dst: &Path| -> std::io::Result<()> {
         let mut out = File::create_new(dst)?;
@@ -303,10 +319,11 @@ fn install_image(
             created = true;
         }
         service.start(Some(BUNDLED_SERVICE_VERSION))?;
-        // The marker is the commit point. If it cannot be published,
-        // the previous image and its ownership must remain together.
+        publish_marker(target, "release", SERVICE_RELEASE)?;
+        marked = true;
+        // Ownership is the last commit point.
         if managed {
-            publish_owner(source, target)?;
+            publish_marker(target, "owner", source.to_str().ok_or(Failure::Stage)?)?;
         } else {
             // A manual portable/development install has no installer owner.
             remove_file(&target.with_extension("owner")).map_err(|_| Failure::Stage)?;
@@ -328,9 +345,18 @@ fn install_image(
                     remove_file(target)?;
                 }
             }
+            let restore_marker = if marked {
+                match old_release {
+                    Some(value) => publish_marker(target, "release", &value),
+                    None => remove_file(&target.with_extension("release")),
+                }
+            } else {
+                Ok(())
+            };
             if restart {
                 service.start(None)?;
             }
+            restore_marker?;
             Ok(())
         })();
         if rollback.is_err() {
@@ -400,6 +426,11 @@ mod tests {
         assert_eq!(install_image(&source, &target, service, true), expected);
         assert_eq!(owns_service(&target, &source), expected.is_ok());
         if expected.is_ok() {
+            assert_eq!(
+                fs::read_to_string(target.with_extension("release")).unwrap(),
+                SERVICE_RELEASE
+            );
+            fs::remove_file(target.with_extension("release")).unwrap();
             fs::remove_file(target.with_extension("owner")).unwrap();
         }
         assert_eq!(fs::read(&target).ok().as_deref(), image);
@@ -465,6 +496,35 @@ mod tests {
     }
 
     #[test]
+    fn refuses_downgrade_before_touching_stopped_service() {
+        let dir = std::env::temp_dir().join(format!("vf-release-{}", std::process::id()));
+        fs::create_dir(&dir).unwrap();
+        let target = dir.join("service.exe");
+        fs::write(&target, b"newer").unwrap();
+        let mut svc = FakeService {
+            initial: Some(SERVICE_STOPPED),
+            ..Default::default()
+        };
+        for release in [
+            format!("{BUNDLED_SERVICE_VERSION}/{}", BUNDLED_SERVICE_BUILD + 1),
+            "999.0.0/1".into(),
+            "invalid".into(),
+        ] {
+            fs::write(target.with_extension("release"), release).unwrap();
+            assert_eq!(
+                install_image(&target, &target, &mut svc, true),
+                Err(Failure::Stage)
+            );
+            assert!(svc.calls.is_empty());
+            assert_eq!(fs::read(&target).unwrap(), b"newer");
+            assert!(!target.with_extension("new").exists());
+        }
+        fs::remove_file(target.with_extension("release")).unwrap();
+        fs::remove_file(target).unwrap();
+        fs::remove_dir(dir).unwrap();
+    }
+
+    #[test]
     fn failed_owner_commit_rolls_back_service() {
         let dir = std::env::temp_dir().join(format!("vf-owner-fail-{}", std::process::id()));
         fs::create_dir(&dir).unwrap();
@@ -473,6 +533,7 @@ mod tests {
         fs::write(&target, b"old").unwrap();
         fs::write(&source, b"new").unwrap();
         fs::create_dir(target.with_extension("owner")).unwrap();
+        fs::write(target.with_extension("release"), "0.9.0/1").unwrap();
         let mut svc = FakeService {
             initial: Some(SERVICE_RUNNING),
             ..Default::default()
@@ -488,6 +549,11 @@ mod tests {
             Err(Failure::Restored)
         );
         assert_eq!(fs::read(&target).unwrap(), b"old");
+        assert_eq!(
+            fs::read_to_string(target.with_extension("release")).unwrap(),
+            "0.9.0/1"
+        );
+        fs::remove_file(target.with_extension("release")).unwrap();
         fs::remove_dir(target.with_extension("owner")).unwrap();
         fs::remove_file(source).unwrap();
         fs::remove_file(target).unwrap();

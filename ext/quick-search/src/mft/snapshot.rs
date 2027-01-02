@@ -326,7 +326,10 @@ pub(super) fn stored_cursor(path: &Path, serial: u32, journal: u64, next: i64) -
 }
 
 fn restore(path: &Path, point: Checkpoint, root: &str, active: &dyn Fn() -> bool) -> Option<Table> {
+    let mut log = crate::diagnostics::Snapshot::new(root, "ntfs_sizes");
+    log.reading(path);
     let (mut table, from) = load(path, point)?;
+    log.outcome = "replay_failed";
     let dirty = crate::ntfs::replay_layout_changes(root, point.journal, from, point.next, active)?;
     table.index()?;
     if !dirty.is_empty()
@@ -336,6 +339,7 @@ fn restore(path: &Path, point: Checkpoint, root: &str, active: &dyn Fn() -> bool
         // Commit the replayed state too, even if the volume stays idle.
         let _ = save(path, &table, point, active);
     }
+    log.outcome = "restored";
     Some(table)
 }
 

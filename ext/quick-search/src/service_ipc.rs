@@ -14,9 +14,7 @@ pub const SERVICE_DISPLAY_NAME: &str = "VeloFiles Index Service";
 /// Executable filename for the standalone background index service.
 pub const SERVICE_EXE_NAME: &str = "VeloFilesIndexService.exe";
 
-/// Independent release version shared by the client and the service. Bump only for service changes.
-/// The last service version derived from the app manifest was 0.6.1.
-pub const BUNDLED_SERVICE_VERSION: &str = "1.0.0";
+include!(concat!(env!("OUT_DIR"), "/service_release.rs"));
 
 /// Stable exit codes passed from the elevated helper to the unelevated app.
 #[repr(u32)]
@@ -172,6 +170,9 @@ pub enum PipeResponse {
         error: Option<String>,
         #[serde(default)]
         service_version: Option<String>,
+        // All releases before the independent build counter are build zero.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        service_build: Option<u32>,
         #[serde(default)]
         filtered_search: bool,
     },
@@ -590,28 +591,23 @@ pub fn parse_semver_tuple(raw: &str) -> Option<(u32, u32, u32)> {
     Some((major, minor, patch))
 }
 
-/// Determines whether the app-bundled index service should be offered as an upgrade over the
-/// currently installed service.
-///
-/// - When the running service reports a valid semantic version, prompts **only** when
-///   `bundled_version > running_version` (never downgrading a newer installed service).
-/// - When the running service is legacy/unversioned (`None`), falls back to
-///   `binaries_differ`.
-pub fn is_bundled_service_newer(
-    bundled_version: &str,
-    running_version: Option<&str>,
-    binaries_differ: bool,
-) -> bool {
-    if let Some(rv) = running_version
-        && let (Some(b), Some(r)) = (parse_semver_tuple(bundled_version), parse_semver_tuple(rv))
-    {
-        return b > r;
-    }
-    binaries_differ
+/// Semver takes precedence. A legacy service with the same version but
+/// no build number predates every numbered build.
+pub fn compare_service_release(version: &str, build: Option<u32>) -> Option<std::cmp::Ordering> {
+    let bundled = (
+        parse_semver_tuple(BUNDLED_SERVICE_VERSION)?,
+        BUNDLED_SERVICE_BUILD,
+    );
+    let running = (parse_semver_tuple(version)?, build.unwrap_or(0));
+    Some(bundled.cmp(&running))
 }
 
 /// Only compare a live service. A stopped service's different bytes cannot establish upgrade order.
-pub fn is_service_update_available(service_connected: bool, running_version: Option<&str>) -> bool {
+pub fn is_service_update_available(
+    service_connected: bool,
+    running_version: Option<&str>,
+    running_build: Option<u32>,
+) -> bool {
     #[cfg(windows)]
     {
         if !service_connected {
@@ -631,15 +627,9 @@ pub fn is_service_update_available(service_connected: bool, running_version: Opt
             return false;
         }
 
-        // Fast authoritative path: when connected to a versioned service, compare semver directly
-        // so an older app build can never falsely prompt to downgrade a newer installed service.
-        if let Some(rv) = running_version
-            && let (Some(b), Some(r)) = (
-                parse_semver_tuple(BUNDLED_SERVICE_VERSION),
-                parse_semver_tuple(rv),
-            )
+        if let Some(order) = running_version.and_then(|v| compare_service_release(v, running_build))
         {
-            return b > r;
+            return order.is_gt();
         }
 
         let (Ok(meta_b), Ok(meta_i)) = (std::fs::metadata(&bundled), std::fs::metadata(&installed))
@@ -659,18 +649,18 @@ pub fn is_service_update_available(service_connected: bool, running_version: Opt
             && let Some((cached_key, cached_val)) = guard.as_ref()
             && *cached_key == key
         {
-            return is_bundled_service_newer(BUNDLED_SERVICE_VERSION, running_version, *cached_val);
+            return *cached_val;
         }
 
         let differs = files_differ(&bundled, &installed);
         if let Ok(mut guard) = cache.lock() {
             *guard = Some((key, differs));
         }
-        is_bundled_service_newer(BUNDLED_SERVICE_VERSION, running_version, differs)
+        differs
     }
     #[cfg(not(windows))]
     {
-        let _ = (service_connected, running_version);
+        let _ = (service_connected, running_version, running_build);
         false
     }
 }
@@ -705,9 +695,11 @@ fn verify_setup(reply: Result<PipeResponse, String>) -> Result<(), String> {
             state,
             filtered_search: true,
             service_version: Some(version),
+            service_build,
             ..
         }) if matches!(state.as_str(), "standby" | "indexing" | "ready")
-            && !is_bundled_service_newer(BUNDLED_SERVICE_VERSION, Some(&version), true) =>
+            && compare_service_release(&version, service_build)
+                .is_some_and(|order| !order.is_gt()) =>
         {
             Ok(())
         }
@@ -783,8 +775,8 @@ fn run_setup(arg: &str) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::{
-        BUNDLED_SERVICE_VERSION, PipeResponse, files_differ, is_bundled_service_newer,
-        parse_semver_tuple,
+        BUNDLED_SERVICE_BUILD, BUNDLED_SERVICE_VERSION, PipeResponse, compare_service_release,
+        files_differ, parse_semver_tuple,
     };
     use std::fs;
 
@@ -838,12 +830,18 @@ mod tests {
                 usn_watching: false,
                 error: None,
                 service_version: Some(version.into()),
+                service_build: Some(BUNDLED_SERVICE_BUILD),
                 filtered_search,
             })
         };
         for state in ["standby", "indexing", "ready"] {
             assert!(super::verify_setup(status(state, BUNDLED_SERVICE_VERSION, true)).is_ok());
         }
+        let mut old = status("ready", BUNDLED_SERVICE_VERSION, true);
+        if let Ok(PipeResponse::Status { service_build, .. }) = &mut old {
+            *service_build = None;
+        }
+        assert!(super::verify_setup(old).is_err());
         assert!(super::verify_setup(status("ready", BUNDLED_SERVICE_VERSION, false)).is_err());
         assert!(super::verify_setup(status("ready", "0.1.0", true)).is_err());
         assert!(
@@ -890,18 +888,14 @@ mod tests {
     }
 
     #[test]
-    fn versioned_service_ignores_rebuilds_and_migrates_from_app_versions() {
-        assert!(is_bundled_service_newer(
-            BUNDLED_SERVICE_VERSION,
-            Some("0.6.1"),
-            false
-        ));
-        assert!(!is_bundled_service_newer(
-            BUNDLED_SERVICE_VERSION,
-            Some(BUNDLED_SERVICE_VERSION),
-            true
-        ));
-        assert!(!super::is_service_update_available(false, None));
+    fn same_version_build_order_and_legacy_migration() {
+        let v = BUNDLED_SERVICE_VERSION;
+        let b = BUNDLED_SERVICE_BUILD;
+        assert!(compare_service_release(v, None).unwrap().is_gt());
+        assert!(compare_service_release(v, Some(b - 1)).unwrap().is_gt());
+        assert!(compare_service_release(v, Some(b)).unwrap().is_eq());
+        assert!(compare_service_release(v, Some(b + 1)).unwrap().is_lt());
+        assert!(!super::is_service_update_available(false, None, None));
     }
 
     #[test]
@@ -935,16 +929,13 @@ mod tests {
         assert_eq!(parse_semver_tuple("invalid"), None);
         assert!(parse_semver_tuple(BUNDLED_SERVICE_VERSION).is_some());
 
-        // Bundled strictly newer -> prompt upgrade
-        assert!(is_bundled_service_newer("0.2.0", Some("0.1.0"), true));
-        assert!(is_bundled_service_newer("0.2.0", Some("0.1.0"), false));
-        // Installed service strictly newer -> never prompt / never downgrade
-        assert!(!is_bundled_service_newer("0.1.0", Some("0.2.0"), true));
-        // Same version -> already up to date
-        assert!(!is_bundled_service_newer("0.2.0", Some("0.2.0"), true));
-        // Legacy service without version field -> fall back to binary diff
-        assert!(is_bundled_service_newer("0.2.0", None, true));
-        assert!(!is_bundled_service_newer("0.2.0", None, false));
+        assert!(
+            compare_service_release("0.6.1", Some(u32::MAX))
+                .unwrap()
+                .is_gt()
+        );
+        assert!(compare_service_release("999.0.0", None).unwrap().is_lt());
+        assert_eq!(compare_service_release("invalid", None), None);
 
         // Legacy status payload missing `service_version` still deserializes cleanly
         let legacy_json = r#"{"kind":"status","state":"ready","indexed_files":10,"indexed_volumes":["C:\\"],"scan_ms":12.0,"usn_watching":true,"error":null}"#;
@@ -953,6 +944,7 @@ mod tests {
             parsed,
             PipeResponse::Status {
                 service_version: None,
+                service_build: None,
                 filtered_search: false,
                 resyncing_volumes: None,
                 recovery_revision: None,

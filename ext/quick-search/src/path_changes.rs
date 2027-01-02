@@ -110,7 +110,10 @@ pub fn spawn_path_watcher<T: Send + Sync + 'static>(
                 {
                     match batch {
                         Some(batch) => batch.apply(v),
-                        None => v.request_resync(),
+                        None => {
+                            crate::diagnostics::record(&v.root, format_args!("watch=interrupted"));
+                            v.request_resync();
+                        }
                     }
                 }
             };

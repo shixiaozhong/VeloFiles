@@ -113,7 +113,11 @@ pub(super) fn checkpoint(
     snapshot::write_snapshot(&location(serial)?, data, active)
 }
 pub(super) fn restore(root: &str, point: Point, active: &dyn Fn() -> bool) -> Option<Layout> {
-    let (mut table, from) = decode(&snapshot::read_snapshot(&location(point.0)?)?, point)?;
+    let mut log = crate::diagnostics::Snapshot::new(root, "refs_sizes");
+    let path = location(point.0)?;
+    log.reading(&path);
+    let (mut table, from) = decode(&snapshot::read_snapshot(&path)?, point)?;
+    log.outcome = "replay_failed";
     let dirty = journal::replay(root, point, from, active)?;
     if !dirty.is_empty() && table.replace(Id::refresh(root, point.0, &dirty, active)?)? && active()
     {
@@ -121,5 +125,6 @@ pub(super) fn restore(root: &str, point: Point, active: &dyn Fn() -> bool) -> Op
     }
     #[cfg(feature = "service-tests")]
     super::super::fixtures::RESTORED.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    log.outcome = "restored";
     Some(table)
 }
