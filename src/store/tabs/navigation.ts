@@ -73,6 +73,7 @@ export function createNavigation(
             selectionFocus: null,
             searchQuery: "",
             searchScope: "folder",
+            flatView: "off",
           },
         };
       });
@@ -112,6 +113,7 @@ export function createNavigation(
             selectionFocus: targetPath,
             searchQuery: "",
             searchScope: "folder",
+            flatView: sameDir ? p.flatView : "off",
           },
         };
       });
@@ -183,6 +185,7 @@ export function createNavigation(
             selectionFocus: null,
             searchQuery: "",
             searchScope: "folder",
+            flatView: "off",
           },
         };
       });
@@ -216,6 +219,7 @@ export function createNavigation(
             selectionFocus: null,
             searchQuery: "",
             searchScope: "folder",
+            flatView: "off",
           },
         };
       });

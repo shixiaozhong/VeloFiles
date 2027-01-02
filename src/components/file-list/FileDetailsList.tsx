@@ -18,6 +18,7 @@ import {
   isPathBeingDragged,
   navigateAndSelect,
   openQuickLook,
+  paneFlatView,
   paneIsGlobalSearch,
   paneState,
   requestPaneFocus,
@@ -34,13 +35,8 @@ import { ShellContextMenuHost } from "../ShellContextMenu";
 import { ColumnHeader, GroupSectionHeader, type DetailsListRow } from "./FileListChrome";
 import type { IndexedDetailsListSource } from "./listSources";
 import { ArchiveEntryContextMenuItems, EntryContextMenuItems } from "./FileListContextMenus";
-import {
-  allocateDropSlotId,
-  type ExternalDrop,
-  handleItemAuxClick,
-  handleItemPress,
-  TagDots,
-} from "./fileListInteractions";
+import { allocateDropSlotId, type ExternalDrop, handleItemAuxClick, handleItemPress, TagDots } from "./fileListInteractions";
+import { relativeParentPath } from "./flatView";
 import type { ViewabilityListener } from "./listVisibility";
 import { createDetailsLayout, DetailsCells, DetailsList, detailsRowClass } from "./DetailsList";
 import { collectEntriesInRange, prefetchListEntryIcons } from "./listPrefetch";
@@ -73,7 +69,12 @@ export function FileDetailsList(props: {
 }) {
   const pane = () => props.pane;
   const state = () => paneState(pane());
-  const showLocationCols = () => paneIsGlobalSearch(pane()) || isProviderPath(state().path);
+  const flatMode = () => paneFlatView(pane());
+  const showFlatLocation = () =>
+    flatMode() === "mixed" || flatMode() === "mixed-no-folders";
+  const showLocationCols = () =>
+    paneIsGlobalSearch(pane()) || isProviderPath(state().path) || showFlatLocation();
+  const isSearchOrProvider = () => paneIsGlobalSearch(pane()) || isProviderPath(state().path);
   const layout = createDetailsLayout(() => showLocationCols() ? "search" : dualPaneEnabled() ? "dual" : "directory");
   const cols = layout.cols;
 
@@ -154,7 +155,7 @@ export function FileDetailsList(props: {
         </>
       }
     >
-      {(row, marquee) => (
+          {(row, marquee) => (
         <If
           when={
             row().kind === "group"
@@ -165,11 +166,14 @@ export function FileDetailsList(props: {
             <If
               when={
                 row().kind === "entry"
-                  ? (row() as Extract<DetailsListRow, { kind: "entry" }>).entry
+                  ? (row() as Extract<DetailsListRow, { kind: "entry" }>)
                   : undefined
               }
             >
-              {(entry) => {
+              {(entryRow) => {
+                const entry = () => entryRow().entry;
+                const indentPx = () =>
+                  flatMode() === "grouped" ? Math.max(0, entryRow().depth ?? 0) * 16 : 0;
                 const drop = createFolderDropTarget(
                   allocateDropSlotId(pane(), "list"),
                   () => props.entryDropDest(entry()),
@@ -229,12 +233,21 @@ export function FileDetailsList(props: {
                       >
                         <DetailsCells
                           layout={layout}
-                          location={showLocationCols() ? FileSystem.parentDir(entry().path) ?? "" : undefined}
+                          location={
+                            showLocationCols()
+                              ? isSearchOrProvider()
+                                ? (FileSystem.parentDir(entry().path) ?? "")
+                                : (relativeParentPath(state().path, entry().path) || ".")
+                              : undefined
+                          }
                           date={formatDate(entry().modifiedMs)}
                           kind={!dualPaneEnabled() && !showLocationCols() ? kindLabel(entry()) : undefined}
                           size={sizeLabel(entry())}
                         >
-                          <View class="w-4 shrink-0 items-center justify-center">
+                          <View
+                            style={indentPx() > 0 ? { paddingLeft: indentPx() } : undefined}
+                            class="w-4 shrink-0 flex-row items-center justify-center"
+                          >
                             <FileEntryIcon entry={entry()} size={16} />
                           </View>
                           <If

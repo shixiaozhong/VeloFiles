@@ -19,13 +19,20 @@ import type { PaneId } from "../tabsHelpers";
 import type { createTabState } from "./state";
 
 export function createPaneSorting(stateStore: ReturnType<typeof createTabState>) {
-  const { dualPaneEnabled, activePane, paneState, currentPath, paneIsGlobalSearch } = stateStore;
+  const {
+    dualPaneEnabled,
+    activePane,
+    paneState,
+    currentPath,
+    paneIsGlobalSearch,
+    paneFlatView,
+  } = stateStore;
 
   const paneViewMode = (pane: PaneId): ViewMode => {
     if (paneIsGlobalSearch(pane)) return "details";
     const path = paneState(pane).path;
     const mode = viewModeForPath(path);
-    if (mode === "columns" && dualPaneEnabled()) {
+    if (mode === "columns" && (dualPaneEnabled() || paneFlatView(pane) !== "off")) {
       return fallbackViewModeForPath(path);
     }
     return mode;

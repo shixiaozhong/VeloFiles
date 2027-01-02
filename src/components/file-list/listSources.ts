@@ -3,7 +3,7 @@
 import type { ReadonlyListSource } from "nsh";
 import type { FileEntry } from "explorer-fs";
 import type { EntryGroup } from "../../format";
-import { pathsEqual } from "../../store";
+import { normalizePathKey, pathsEqual } from "../../store";
 import type { DetailsListRow, GridListRow } from "./FileListChrome";
 
 export interface IndexedDetailsListSource extends ReadonlyListSource<DetailsListRow> {
@@ -45,6 +45,7 @@ export function createDetailsListSource(
   entries: readonly FileEntry[],
   groups: readonly EntryGroup[] | null,
   collapsedGroupIds?: ReadonlySet<string> | null,
+  depths?: ReadonlyMap<string, number> | null,
 ): IndexedDetailsListSource {
   if (!groups) {
     return {
@@ -52,7 +53,8 @@ export function createDetailsListSource(
       groupCount: 0,
       at(index: number): DetailsListRow {
         const entry = entries[index];
-        return { kind: "entry", id: entry.path, entry };
+        const depth = depths ? (depths.get(normalizePathKey(entry.path)) ?? 0) : undefined;
+        return { kind: "entry", id: entry.path, entry, depth };
       },
       findEntryIndex(targetPath: string): number {
         for (let i = 0; i < entries.length; i++) {

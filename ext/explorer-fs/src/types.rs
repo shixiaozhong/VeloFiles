@@ -56,6 +56,17 @@ pub struct DirListing {
     pub entries: Vec<FileEntry>,
 }
 
+/// Result of recursively listing a directory for Flat View.
+#[derive(Debug, Clone, PartialEq, JsObject)]
+pub struct RecursiveDirListing {
+    /// Normalized root path of the listed directory.
+    pub path: String,
+    /// Flattened entries discovered beneath the root directory.
+    pub entries: Vec<FileEntry>,
+    /// True when traversal stopped early because the entry limit was reached.
+    pub truncated: bool,
+}
+
 /// A clickable segment of a breadcrumb path.
 #[derive(Debug, Clone, PartialEq, JsObject)]
 pub struct PathSegment {
