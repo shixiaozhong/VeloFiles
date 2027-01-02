@@ -1191,6 +1191,8 @@
       "serviceError": "服务异常",
       "indexError": "索引异常",
       "summaryError": "暂时无法获取索引结果，请稍后重试。",
+      "resyncing": "正在重新同步 (%{drives})",
+      "summaryResyncing": "各磁盘同步完成后即可搜索其中的文件。",
       "serviceActive": "服务运行中",
       "uninstallService": "卸载服务",
       "uninstallServiceA11y": "卸载后台 NTFS 索引服务",

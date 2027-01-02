@@ -40,7 +40,13 @@ impl SharedService {
         PipeResponse::Status {
             state: guard.state.clone(),
             indexed_files: guard.volumes.iter().map(|v| v.live_count).sum(),
-            indexed_volumes: guard.volumes.iter().map(|v| v.root.clone()).collect(),
+            indexed_volumes: guard
+                .volumes
+                .iter()
+                .filter(|v| !v.is_resyncing())
+                .map(|v| v.root.clone())
+                .collect(),
+            resyncing_volumes: VolumeIndex::resyncing_roots(&guard.volumes),
             folder_size_index: self
                 .want_sizes
                 .load(Ordering::Acquire)
@@ -96,10 +102,22 @@ impl SharedService {
         if retry || old.search != next.search || self.is_standby.load(Ordering::Acquire) {
             sessions.next_retry_ms = now.saturating_add(30_000);
             self.trigger_scan(Vec::new(), next.sizes, false, next.search);
-        } else if old.sizes && !next.sizes {
+        } else if (old.sizes && !next.sizes)
+            || self
+                .corpus
+                .read()
+                .unwrap_or_else(|e| e.into_inner())
+                .volumes
+                .iter()
+                .any(VolumeIndex::is_resyncing)
+        {
+            // Continue pending work during light sleep and size-only sessions.
             let mut guard = self.corpus.write().unwrap_or_else(|e| e.into_inner());
             for vol in &mut guard.volumes {
-                vol.release_sizes();
+                vol.progress_resync();
+                if old.sizes && !next.sizes {
+                    vol.release_sizes();
+                }
             }
         }
     }

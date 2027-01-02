@@ -297,7 +297,7 @@ mod service_app {
                     }
 
                     let failed = vols.is_empty();
-                    let has_usn = vols.iter().any(|v| v.journal_id != 0);
+                    let has_usn = vols.iter().any(|v| v.journal_id != 0 || v.is_resyncing());
                     let elapsed_ms =
                         (started.elapsed().as_secs_f64() * 1000.0 * 10.0).round() / 10.0;
                     {
@@ -340,31 +340,50 @@ mod service_app {
                             .name(format!("svc-watch-{}", root.trim_end_matches('\\')))
                             .spawn(move || {
                                 let root_key = root.to_lowercase();
-                                watch_non_ntfs_volume(
-                                    &root,
-                                    || {
-                                        STOP_FLAG.load(Ordering::Acquire)
-                                            || ep.load(Ordering::Acquire) != my_epoch
-                                    },
-                                    |rel, is_delete, is_dir| {
+                                let stopped = || {
+                                    STOP_FLAG.load(Ordering::Acquire)
+                                        || ep.load(Ordering::Acquire) != my_epoch
+                                };
+                                while !stopped() {
+                                    watch_non_ntfs_volume(
+                                        &root,
+                                        stopped,
+                                        |rel, is_delete, is_dir| {
+                                            let mut guard =
+                                                c.write().unwrap_or_else(|e| e.into_inner());
+                                            if ep.load(Ordering::Acquire) != my_epoch {
+                                                return;
+                                            }
+                                            if let Some(vol) = guard.volumes.iter_mut().find(|v| {
+                                                !v.is_resyncing()
+                                                    && v.root.to_lowercase() == root_key
+                                            }) {
+                                                if is_delete {
+                                                    vol.remove_relative_path(&rel);
+                                                } else {
+                                                    vol.upsert_relative_path(&rel, is_dir);
+                                                }
+                                            }
+                                        },
+                                    );
+                                    // Buffer overflow or a disconnected watcher can lose
+                                    // events even when the ReFS journal is still intact.
+                                    {
                                         let mut guard =
                                             c.write().unwrap_or_else(|e| e.into_inner());
-                                        if ep.load(Ordering::Acquire) != my_epoch {
-                                            return;
+                                        if stopped() {
+                                            break;
                                         }
                                         if let Some(vol) = guard
                                             .volumes
                                             .iter_mut()
                                             .find(|v| v.root.to_lowercase() == root_key)
                                         {
-                                            if is_delete {
-                                                vol.remove_relative_path(&rel);
-                                            } else {
-                                                vol.upsert_relative_path(&rel, is_dir);
-                                            }
+                                            vol.request_resync();
                                         }
-                                    },
-                                );
+                                    }
+                                    std::thread::sleep(Duration::from_secs(2));
+                                }
                             });
                     }
 
@@ -661,7 +680,7 @@ mod service_app {
         {
             let mut guard = corpus.write().unwrap_or_else(|e| e.into_inner());
             for vol in &mut guard.volumes {
-                if vol.journal_id != 0 {
+                if vol.journal_id != 0 || vol.is_resyncing() {
                     let _ = poll_usn_updates(vol);
                 }
             }

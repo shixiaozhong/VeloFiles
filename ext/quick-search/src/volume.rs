@@ -183,12 +183,34 @@ pub struct VolumeIndex {
     /// ReFS uses an independent V3 size journal and 128-bit file identifiers.
     pub(crate) refs_serial: Option<u64>,
     pub(crate) sizes_only: bool,
+    #[cfg(windows)]
+    pub(crate) recovery: Option<crate::recovery::Recovery>,
     #[cfg(feature = "service-tests")]
     pub restored_search: bool,
     pub(crate) size_changes: crate::size_changes::History,
 }
 
 impl VolumeIndex {
+    pub fn is_resyncing(&self) -> bool {
+        #[cfg(windows)]
+        {
+            self.recovery.is_some()
+        }
+        #[cfg(not(windows))]
+        {
+            false
+        }
+    }
+
+    pub fn resyncing_roots(volumes: &[Self]) -> Option<Vec<String>> {
+        let roots: Vec<_> = volumes
+            .iter()
+            .filter(|v| v.is_resyncing())
+            .map(|v| v.root.clone())
+            .collect();
+        (!roots.is_empty()).then_some(roots)
+    }
+
     pub fn release_sizes(&mut self) {
         self.size_changes = Default::default();
     }
@@ -221,6 +243,8 @@ impl VolumeIndex {
             next_usn: 0,
             refs_serial: None,
             sizes_only: false,
+            #[cfg(windows)]
+            recovery: None,
             #[cfg(feature = "service-tests")]
             restored_search: false,
             size_changes: Default::default(),

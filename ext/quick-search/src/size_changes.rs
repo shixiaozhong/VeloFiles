@@ -124,22 +124,17 @@ impl VolumeIndex {
 pub fn volume_changes(volumes: &mut [VolumeIndex], root: &str, cursor: &str) -> FolderSizeChanges {
     let Some(vol) = volumes
         .iter_mut()
-        .find(|v| v.journal_id != 0 && v.root.eq_ignore_ascii_case(root))
+        .find(|v| (v.journal_id != 0 || v.is_resyncing()) && v.root.eq_ignore_ascii_case(root))
     else {
         return Default::default();
     };
     #[cfg(windows)]
     if vol.sizes_only
+        && !vol.is_resyncing()
         && !vol.size_changes.active()
         && crate::search_snapshot::refresh_cursor(vol).is_none()
     {
-        return Default::default();
-    }
-    #[cfg(windows)]
-    if vol.refs_serial.is_some()
-        && !vol.size_changes.active()
-        && crate::mft::refs::poll(vol).is_none()
-    {
+        vol.request_resync();
         return Default::default();
     }
     if crate::ntfs::poll_usn_updates(vol).is_none() {

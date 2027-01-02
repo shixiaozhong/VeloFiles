@@ -1191,6 +1191,8 @@
       "serviceError": "Service error",
       "indexError": "Index error",
       "summaryError": "Index results are unavailable. Try again shortly.",
+      "resyncing": "Resyncing (%{drives})",
+      "summaryResyncing": "Search results will appear as each drive finishes syncing.",
       "serviceActive": "Service Active",
       "uninstallService": "Uninstall Service",
       "uninstallServiceA11y": "Uninstall background NTFS index service",

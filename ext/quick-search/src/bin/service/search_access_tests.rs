@@ -205,3 +205,135 @@ fn live_access() {
     close();
     println!("standby, reconnect, failed scan recovery and filtered reload verified");
 }
+
+#[test]
+#[ignore = "elevated isolated NTFS and ReFS journal recovery"]
+fn live_journal_recovery() {
+    let pid = std::process::id();
+    let nt = std::env::temp_dir().join(format!("vf-recovery-{pid}"));
+    let re = PathBuf::from(std::env::var_os("VELOFILES_REFS_TEST_DIR").unwrap())
+        .join(format!("vf-recovery-{pid}"));
+    fs::create_dir(&nt).unwrap();
+    let _nt = Fixture(nt.clone());
+    fs::create_dir(&re).unwrap();
+    let _re = Fixture(re.clone());
+    let roots = [&nt, &re].map(|p| p.to_str().unwrap()[..3].to_string());
+    assert_ne!(roots[0], roots[1]);
+    for p in [&nt, &re] {
+        fs::create_dir(p.join("cache")).unwrap();
+        fs::create_dir(p.join("stable")).unwrap();
+        fs::write(p.join("stable/fixed"), b"seed").unwrap();
+    }
+    FIXTURE_DIR.set(re.join("cache")).unwrap();
+    quick_search::svc_runtime::SEARCH_FIXTURE_DIR
+        .set(nt.join("cache"))
+        .unwrap();
+    let svc = Arc::new(SharedService::new());
+    svc.test_drives.set(roots.to_vec()).unwrap();
+    let wait = |search| {
+        let start = Instant::now();
+        loop {
+            let PipeResponse::Status {
+                state,
+                indexed_volumes,
+                resyncing_volumes,
+                indexed_files,
+                ..
+            } = exchange(
+                &svc,
+                PipeRequest::Session {
+                    search,
+                    folder_sizes: !search,
+                    idle: true,
+                },
+            )
+            else {
+                panic!("bad session")
+            };
+            if state == "ready" && resyncing_volumes.is_none() {
+                assert_eq!(indexed_volumes.len(), 2);
+                assert_eq!(indexed_files > 0, search);
+                break;
+            }
+            assert!(
+                start.elapsed() < Duration::from_secs(150),
+                "state={state} pending={resyncing_volumes:?}"
+            );
+            std::thread::sleep(Duration::from_millis(150));
+        }
+        start.elapsed()
+    };
+    println!("cold start {:?}", wait(true));
+    let find = |name: &str| paths(exchange(&svc, request(name, 10)));
+    let key = format!("journalcanary{pid}");
+    struct Sample(PathBuf);
+    impl Drop for Sample {
+        fn drop(&mut self) {
+            let _ = fs::remove_file(&self.0);
+        }
+    }
+    let samples = [&nt, &re].map(|p| Sample(p.join(format!("{key}.txt"))));
+    for ix in 0..2 {
+        let root = &roots[ix];
+        let other = &roots[1 - ix];
+        let epoch = svc.epoch.load(Ordering::Acquire);
+        {
+            let mut g = svc.corpus.write().unwrap();
+            let vol = g.volumes.iter_mut().find(|v| &v.root == root).unwrap();
+            assert_ne!(vol.journal_id, 0);
+            if ix == 0 {
+                vol.journal_id ^= 1 << 60;
+            } else {
+                vol.next_usn = 0;
+            }
+            assert!(poll_usn_updates(vol).is_none());
+            assert!(vol.is_resyncing());
+            assert_eq!(vol.live_count, 0);
+        }
+        let PipeResponse::Status {
+            state,
+            indexed_volumes,
+            resyncing_volumes,
+            ..
+        } = exchange(&svc, PipeRequest::Ping)
+        else {
+            panic!("no status")
+        };
+        assert_eq!(state, "ready");
+        assert_eq!(indexed_volumes, std::slice::from_ref(other));
+        assert_eq!(resyncing_volumes.unwrap(), std::slice::from_ref(root));
+        // The other volume stays searchable while the replacement is being built.
+        let visible = find(&format!("vf-recovery-{pid}"));
+        assert!(visible.iter().any(|p| p == [&nt, &re][1 - ix]));
+        assert!(!visible.iter().any(|p| p == [&nt, &re][ix]));
+        fs::write(&samples[ix].0, b"created during recovery").unwrap();
+        println!("{root} recovered in {:?}", wait(true));
+        assert_eq!(svc.epoch.load(Ordering::Acquire), epoch);
+        assert!(find(&key).contains(&samples[ix].0));
+    }
+    let mut hits = find(&key);
+    hits.sort();
+    let mut expected = samples.each_ref().map(|s| s.0.clone());
+    expected.sort();
+    assert_eq!(hits, expected);
+    println!("both new files found once each");
+    // Metadata-only recovery must not build search tables.
+    wait(false);
+    {
+        let mut g = svc.corpus.write().unwrap();
+        for vol in &mut g.volumes {
+            vol.request_resync();
+            assert!(vol.is_resyncing());
+        }
+    }
+    println!("sizes only {:?}", wait(false));
+    assert!(
+        svc.corpus
+            .read()
+            .unwrap()
+            .volumes
+            .iter()
+            .all(|v| v.entries.is_empty() && v.journal_id != 0)
+    );
+    svc.enter_standby();
+}

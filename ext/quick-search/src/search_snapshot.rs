@@ -268,6 +268,46 @@ fn catch_up(v: &mut VolumeIndex, p: Point, active: &dyn Fn() -> bool) -> Option<
     }
 }
 
+/// A replacement must have a replayable checkpoint. Never promote a
+/// fallback walk without a journal after losing incremental coverage.
+pub(crate) fn rebuild(
+    drive: &FixedDrive,
+    sizes_only: bool,
+    active: &(dyn Fn() -> bool + Sync),
+) -> Option<(VolumeIndex, u64)> {
+    let start = Point::current(drive)?;
+    if sizes_only {
+        return Some((
+            size_volumes(std::slice::from_ref(drive)).pop()?,
+            start.serial,
+        ));
+    }
+    let mut v = ntfs::scan_active(drive, false, active).ok()?;
+    let now = Point::current(drive).filter(|p| p.serial == start.serial)?;
+    catch_up(&mut v, now, active)?;
+    if let Some(path) = now.path().filter(|_| v.unique_ids()) {
+        let _ = save(&path, &v, now, v.next_usn, active);
+    }
+    let end = Point::current(drive).filter(|p| p.serial == start.serial)?;
+    catch_up(&mut v, end, active)?;
+    Some((v, start.serial))
+}
+
+// Include changes between the worker's last replay and publication (in
+// particular, ReFS notifications suppressed while the slot was empty).
+pub(crate) fn finish_recovery(drive: &FixedDrive, v: &mut VolumeIndex, serial: u64) -> Option<()> {
+    let now = Point::current(drive).filter(|p| p.serial == serial)?;
+    if v.sizes_only {
+        if !now.covers(v.journal_id, v.next_usn) {
+            return None;
+        }
+        v.next_usn = now.next;
+    } else {
+        catch_up(v, now, &|| true)?;
+    }
+    Some(())
+}
+
 struct Pending {
     volume: VolumeIndex,
     checkpoint: Option<Point>,
@@ -363,13 +403,13 @@ pub(crate) fn load_volumes(
                     .and_then(|p| catch_up(&mut volume, p, active))
                     .is_some();
                 if !ok {
-                    // Never publish a partially applied replay. A busy journal
-                    // must not cause an unbounded cycle of retries.
-                    drop(volume);
+                    // A second gap during the final replay must not publish
+                    // partial results or hold up the other drives.
                     if !active() {
                         return Err("Index generation cancelled".into());
                     }
-                    return ntfs::scan_active(drive, sizes, active);
+                    volume.request_resync();
+                    return Ok(volume);
                 }
                 if volume.refs_serial.is_some() && volume.size_changes.active() {
                     // A combined cold walk has an independent size cursor.

@@ -59,6 +59,7 @@ struct EngineState {
     mru: HashMap<String, u32>,
     service_indexed_files: u32,
     service_volumes: Vec<String>,
+    service_resyncing_volumes: Option<Vec<String>>,
     service_size_index: Option<Box<crate::FolderSizeIndexStatus>>,
     service_version: Option<String>,
     reconnecting: bool,
@@ -79,6 +80,7 @@ impl Default for EngineState {
             mru: HashMap::new(),
             service_indexed_files: 0,
             service_volumes: Vec::new(),
+            service_resyncing_volumes: None,
             service_size_index: None,
             service_version: None,
             reconnecting: false,
@@ -308,6 +310,7 @@ fn apply_probe(guard: &mut EngineState, response: Option<PipeResponse>) -> bool 
         state,
         indexed_files,
         indexed_volumes,
+        resyncing_volumes,
         folder_size_index,
         scan_ms,
         usn_watching,
@@ -323,6 +326,7 @@ fn apply_probe(guard: &mut EngineState, response: Option<PipeResponse>) -> bool 
             guard.reconnecting = true;
             guard.service_indexed_files = 0;
             guard.service_volumes.clear();
+            guard.service_resyncing_volumes = None;
             guard.service_size_index = None;
             guard.usn_watching = false;
             guard.scan_ms = 0.0;
@@ -345,6 +349,7 @@ fn apply_probe(guard: &mut EngineState, response: Option<PipeResponse>) -> bool 
     guard.state = state;
     guard.service_indexed_files = indexed_files;
     guard.service_volumes = indexed_volumes;
+    guard.service_resyncing_volumes = resyncing_volumes;
     guard.service_size_index = folder_size_index;
     guard.scan_ms = scan_ms;
     guard.usn_watching = usn_watching;
@@ -400,6 +405,22 @@ pub fn status() -> IndexStatus {
     let eng = engine();
     let epoch = eng.generation.load(Ordering::Acquire);
     probe_and_sync_service(eng, epoch);
+    #[cfg(windows)]
+    if eng
+        .inner
+        .read()
+        .unwrap_or_else(|e| e.into_inner())
+        .volumes
+        .iter()
+        .any(VolumeIndex::is_resyncing)
+    {
+        let mut guard = eng.inner.write().unwrap_or_else(|e| e.into_inner());
+        if guard.state == "ready" && guard.mode == "ntfs-mft" {
+            for v in &mut guard.volumes {
+                v.progress_resync();
+            }
+        }
+    }
     let installed = service_ipc::is_service_installed();
     let (connected, version) = {
         let guard = eng.inner.read().unwrap_or_else(|e| e.into_inner());
@@ -421,7 +442,12 @@ fn snapshot(eng: &SearchEngine, installed: bool, update: bool) -> IndexStatus {
         (guard.service_indexed_files, guard.service_volumes.clone())
     } else {
         let count: u32 = guard.volumes.iter().map(|v| v.live_count).sum();
-        let vols = guard.volumes.iter().map(|v| v.root.clone()).collect();
+        let vols = guard
+            .volumes
+            .iter()
+            .filter(|v| !v.is_resyncing())
+            .map(|v| v.root.clone())
+            .collect();
         (count, vols)
     };
 
@@ -435,6 +461,11 @@ fn snapshot(eng: &SearchEngine, installed: bool, update: bool) -> IndexStatus {
         indexed_files,
         indexed_apps: guard.apps.len() as u32,
         indexed_volumes,
+        resyncing_volumes: if guard.mode == "service" {
+            guard.service_resyncing_volumes.clone()
+        } else {
+            VolumeIndex::resyncing_roots(&guard.volumes)
+        },
         folder_size_index: if !FOLDER_SIZES.load(Ordering::Acquire) {
             None
         } else if guard.mode == "service" {
@@ -470,6 +501,8 @@ fn start_generation(eng: &'static SearchEngine, include_drives: Vec<String>, ret
         }
         let epoch = eng.generation.fetch_add(1, Ordering::AcqRel) + 1;
         let prev = guard.mode == "service";
+        guard.volumes.retain(|v| !v.is_resyncing());
+        guard.service_resyncing_volumes = None;
         guard.reconnecting = false;
         guard.state = "indexing".to_owned();
         guard.error = None;
@@ -593,7 +626,7 @@ fn start_generation(eng: &'static SearchEngine, include_drives: Vec<String>, ret
                         let fb = fallback::scan_user_folders();
                         ("fallback".to_owned(), fb, Some(errs.join("; ")), false)
                     } else {
-                        let has_usn = vols.iter().any(|v| v.journal_id != 0);
+                        let has_usn = vols.iter().any(|v| v.journal_id != 0 || v.is_resyncing());
                         let err = if errs.is_empty() {
                             None
                         } else {
@@ -685,6 +718,7 @@ fn reset_index() {
     guard.reconnecting = false;
     guard.service_indexed_files = 0;
     guard.service_volumes.clear();
+    guard.service_resyncing_volumes = None;
     guard.service_size_index = None;
     guard.state = "idle".to_owned();
     guard.mode = "idle".to_owned();
@@ -774,7 +808,7 @@ fn run_usn_watcher_loop(
             break;
         }
         for vol in &mut guard.volumes {
-            if vol.journal_id != 0 {
+            if vol.journal_id != 0 || vol.is_resyncing() {
                 let _ = ntfs::poll_usn_updates(vol);
             }
         }
@@ -795,7 +829,7 @@ fn sync_local_usn_if_stale(eng: &SearchEngine, min_interval_ms: u64) {
     let mut guard = eng.inner.write().unwrap_or_else(|e| e.into_inner());
     if SEARCH.load(Ordering::Acquire) && guard.mode == "ntfs-mft" && guard.usn_watching {
         for vol in &mut guard.volumes {
-            if vol.journal_id != 0 {
+            if vol.journal_id != 0 || vol.is_resyncing() {
                 let _ = ntfs::poll_usn_updates(vol);
             }
         }
@@ -1335,6 +1369,7 @@ mod tests {
             scan_ms: 12.0,
             usn_watching: true,
             error: None,
+            resyncing_volumes: None,
             folder_size_index: None,
             service_version: Some(version.into()),
             filtered_search: true,

@@ -60,6 +60,8 @@ pub struct IndexStatus {
     pub indexed_apps: u32,
     /// Indexed volume roots or directory roots (e.g. `["C:\\", "D:\\"]`).
     pub indexed_volumes: Vec<String>,
+    /// Temporarily excluded until a fresh journal checkpoint is available.
+    pub resyncing_volumes: Option<Vec<String>>,
     /// Absent when disabled, using user-folder fallback, or connected to a legacy service.
     pub folder_size_index: Option<FolderSizeIndexStatus>,
     /// Elapsed time (ms) of the last completed full index scan.

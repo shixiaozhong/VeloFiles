@@ -206,7 +206,7 @@ function scheduleServiceRefresh(failed = false) {
   if (!needsIndex()) return;
   const status = _indexStatus();
   const warming = status.serviceConnected && status.mode !== "service";
-  const delay = failed ? retryDelay : warming ? 1_000 : status.serviceInstalled ? 10_000 : 30_000;
+  const delay = failed ? retryDelay : warming || status.resyncingVolumes?.length ? 1_000 : status.serviceInstalled ? 10_000 : 30_000;
   retryDelay = failed ? Math.min(retryDelay * 2, 30_000) : 1_000;
   refreshTimer = setTimeout(() => void refreshIndexStatus(), delay);
 }
@@ -230,7 +230,10 @@ async function refreshIndexStatus(afterSetup = false) {
     }
     const prev = _indexStatus();
     _indexStatus.set(next);
-    if (prev.mode !== next.mode || prev.state !== next.state) _indexVersion.update((v) => v + 1);
+    if (prev.mode !== next.mode || prev.state !== next.state ||
+        prev.resyncingVolumes?.join() !== next.resyncingVolumes?.join()) {
+      _indexVersion.update((v) => v + 1);
+    }
     if (next.state === "indexing") pollIndexUntilReady();
     else scheduleServiceRefresh(next.state === "error");
     return next;

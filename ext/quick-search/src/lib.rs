@@ -19,6 +19,8 @@ mod mft;
 mod ntfs;
 mod pinyin_util;
 #[cfg(windows)]
+mod recovery;
+#[cfg(windows)]
 mod search_snapshot;
 mod service_ipc;
 mod size_changes;
@@ -540,6 +542,7 @@ mod tests {
             state: "ready".to_owned(),
             indexed_files: 123_456,
             indexed_volumes: vec!["C:\\".to_owned(), "F:\\".to_owned()],
+            resyncing_volumes: None,
             folder_size_index: None,
             scan_ms: 820.5,
             usn_watching: true,

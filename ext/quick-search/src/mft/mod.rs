@@ -303,6 +303,10 @@ pub fn size_index_status(volumes: &[VolumeIndex]) -> crate::FolderSizeIndexStatu
 
     let mut status = crate::FolderSizeIndexStatus::default();
     for vol in volumes {
+        if vol.is_resyncing() {
+            status.building.push(vol.root.clone());
+            continue;
+        }
         if vol.journal_id == 0 {
             status.scan.push(vol.root.clone());
             continue;

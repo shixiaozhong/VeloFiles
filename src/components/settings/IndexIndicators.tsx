@@ -16,6 +16,10 @@ function serviceIndicator(status: IndexStatus, progress?: string): Indicator | n
       ? t("settings.launcher.serviceError") : t("settings.launcher.indexError") };
   }
   if (status.serviceUpdateAvailable) return { tone: "warning", label: t("settings.launcher.serviceUpdate") };
+  if (status.resyncingVolumes?.length) {
+    const drives = status.resyncingVolumes.map((root) => root.replace(/\\$/, "")).join(", ");
+    return { tone: "info", label: t("settings.launcher.resyncing", { drives }) };
+  }
   // During warm-up the local index may already be ready.
   if (status.state === "indexing" || (status.serviceConnected && status.mode !== "service")) {
     return { tone: "info", label: t("settings.launcher.indexing") };

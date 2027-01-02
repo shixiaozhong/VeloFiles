@@ -615,27 +615,43 @@ fn scan_ntfs_volume(drive_root: &str, active: &dyn Fn() -> bool) -> Result<Volum
     }
 }
 
+#[cfg(windows)]
+pub(crate) fn covers(
+    current: &windows::Win32::System::Ioctl::USN_JOURNAL_DATA_V0,
+    journal: u64,
+    from: i64,
+) -> bool {
+    journal != 0
+        && journal == current.UsnJournalID
+        && from > 0
+        && from >= current.FirstUsn.max(current.LowestValidUsn)
+        && from <= current.NextUsn
+}
+
 /// Drain NTFS search and size changes, or ReFS size changes, from `vol.next_usn`.
 ///
 /// Returns the number of applied mutations, or None for a failed or partial read.
 pub fn poll_usn_updates(vol: &mut VolumeIndex) -> Option<usize> {
+    #[cfg(windows)]
+    if vol.is_resyncing() {
+        vol.progress_resync();
+        return (!vol.is_resyncing()).then_some(0);
+    }
     if vol.sizes_only && !vol.size_changes.active() {
         return Some(0);
     }
     #[cfg(windows)]
     if vol.refs_serial.is_some() {
-        if !vol.size_changes.active() {
-            return Some(0);
-        }
         let result = crate::mft::refs::poll(vol);
         if result.is_none() {
-            vol.size_changes.reset();
+            vol.request_resync();
         }
         return result;
     }
     let result = read_updates(vol, None);
     if result.is_none() {
-        vol.size_changes.reset();
+        #[cfg(windows)]
+        vol.request_resync();
     }
     #[cfg(windows)]
     if result.is_some() {
@@ -744,13 +760,10 @@ fn read_updates(vol: &mut VolumeIndex, mut replay: Option<&mut LayoutReplay<'_>>
             return None;
         };
 
-        if let Some(replay) = replay.as_ref()
-            && !journal_info(handle).is_some_and(|current| {
-                current.UsnJournalID == vol.journal_id
-                    && vol.next_usn >= current.FirstUsn.max(current.LowestValidUsn)
-                    && replay.until <= current.NextUsn
-            })
-        {
+        if !journal_info(handle).is_some_and(|current| {
+            covers(&current, vol.journal_id, vol.next_usn)
+                && replay.as_ref().is_none_or(|r| r.until <= current.NextUsn)
+        }) {
             unsafe {
                 let _ = CloseHandle(handle);
             }

@@ -281,12 +281,11 @@ pub(crate) fn poll(vol: &mut VolumeIndex) -> Option<usize> {
     let file = volume(&vol.root)?;
     let j = crate::ntfs::journal_info(handle(&file))?;
     let hint = root_handle(&vol.root)?;
-    if directory(&hint)?.0 != serial || j.UsnJournalID == 0 {
+    if directory(&hint)?.0 != serial || !crate::ntfs::covers(&j, vol.journal_id, vol.next_usn) {
         return None;
     }
     if !vol.size_changes.active() {
         vol.next_usn = j.NextUsn;
-        vol.journal_id = j.UsnJournalID;
         return Some(0);
     }
     let Some((changes, next)) = read(
@@ -300,9 +299,16 @@ pub(crate) fn poll(vol: &mut VolumeIndex) -> Option<usize> {
     ) else {
         #[cfg(feature = "service-tests")]
         eprintln!("Invalid live ReFS batch");
-        vol.next_usn = j.NextUsn;
-        vol.journal_id = j.UsnJournalID;
-        return None;
+        // Ambiguous hard links and large dirty sets invalidate the size
+        // table alone. Names are watched independently on ReFS. Recheck
+        // coverage before moving the size cursor past this batch.
+        let current = crate::ntfs::journal_info(handle(&file))?;
+        if !crate::ntfs::covers(&current, vol.journal_id, vol.next_usn) {
+            return None;
+        }
+        vol.size_changes.reset();
+        vol.next_usn = current.NextUsn;
+        return Some(0);
     };
     // A write through a different name need not notify the displayed
     // parent. Invalidate all path keys for a previously served link ID.

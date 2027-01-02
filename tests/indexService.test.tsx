@@ -84,12 +84,19 @@ test("folder size index reports live drive states separately from its Files swit
   await app.waitFor("Ready (C:)");
   await app.waitFor("Preparing (F:)");
 
+  const healthy = snap;
   const refresh = async (next: IndexStatus, expected: string) => {
     await app.press("id:settings-nav-files");
     snap = next;
     await app.press("id:settings-nav-launcher");
     await app.waitFor(expected);
   };
+  await refresh({ ...healthy, indexedVolumes: ["C:\\"], resyncingVolumes: ["F:\\"] }, "Resyncing (F:)");
+  expect(app.shows("Service Active")).toBe(false);
+  expect(app.shows("id:index-service-action")).toBe(false);
+  await refresh({ ...healthy, indexedVolumes: [], resyncingVolumes: ["C:\\", "F:\\"] },
+    "Search results will appear as each drive finishes syncing.");
+  await refresh(healthy, "Service Active");
   await refresh({
     ...snap, folderSizeIndex: { ready: [], building: [], pending: ["F:\\"], scan: ["C:\\"] },
   }, "On demand (F:)");

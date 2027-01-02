@@ -162,6 +162,8 @@ pub enum PipeResponse {
         indexed_files: u32,
         indexed_volumes: Vec<String>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
+        resyncing_volumes: Option<Vec<String>>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
         folder_size_index: Option<Box<crate::FolderSizeIndexStatus>>,
         scan_ms: f64,
         usn_watching: bool,
@@ -813,6 +815,7 @@ mod tests {
                 state: state.into(),
                 indexed_files: 0,
                 indexed_volumes: vec![],
+                resyncing_volumes: None,
                 folder_size_index: None,
                 scan_ms: 0.,
                 usn_watching: false,
@@ -934,6 +937,7 @@ mod tests {
             PipeResponse::Status {
                 service_version: None,
                 filtered_search: false,
+                resyncing_volumes: None,
                 folder_size_index: None,
                 ..
             }

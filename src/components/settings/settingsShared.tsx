@@ -246,6 +246,9 @@ export function formatIndexSummary(): string {
       : t("settings.launcher.summaryLocalScanning");
   }
   if (st.mode === "service" || st.mode === "ntfs-mft") {
+    if (!st.indexedVolumes.length && st.resyncingVolumes?.length) {
+      return t("settings.launcher.summaryResyncing");
+    }
     const label =
       st.mode === "service"
         ? t("settings.launcher.summaryService")
