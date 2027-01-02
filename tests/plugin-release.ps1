@@ -20,7 +20,7 @@ Copy-Item -LiteralPath "$repo/plugin-registry.json" -Destination $root
 '@ | Set-Content "$dir/plugin.json" -Encoding utf8NoBOM
 '[package]', 'name = "velofiles-sample"', 'version = "0.1.0"' | Set-Content "$dir/Cargo.toml" -Encoding utf8NoBOM
 '[[package]]', 'name = "velofiles-sample"', 'version = "0.1.0"' | Set-Content "$dir/Cargo.lock" -Encoding utf8NoBOM
-foreach ($file in 'plugin-version.ps1','bump-plugin.ps1') {
+foreach ($file in 'plugin-version.ps1','bump-plugin.ps1','plugin-batch.ps1') {
   Copy-Item -LiteralPath "$repo/scripts/$file" -Destination "$root/scripts"
 }
 function Assert-Rejected([scriptblock]$Action) {
@@ -29,7 +29,7 @@ function Assert-Rejected([scriptblock]$Action) {
 }
 Push-Location -LiteralPath $root
 try {
-  . ./scripts/plugin-version.ps1
+  . ./scripts/plugin-batch.ps1
   $original = Get-PluginSource sample
   $initialBuild = $original.Manifest.ui.build
   $major = ([version]$original.Version).Major + 1
@@ -55,11 +55,50 @@ try {
     throw 'Plugin source and distribution must stay separate.'
   }
   $workflow = Get-Content "$repo/.github/workflows/release-plugin.yml" -Raw
+  foreach ($manifest in Get-ChildItem "$repo/plugins/*/plugin.json") {
+    if (!$workflow.Contains("      $($manifest.Directory.Name):")) { throw "Missing checkbox for $manifest." }
+  }
   if ($workflow -match 'contents:\s*write|gh release (create|upload)|git push origin .*plugin-registry' -or
       !$workflow.Contains("repository: $($config.repository)") -or !$workflow.Contains('refs/heads/incoming/')) {
     throw 'Only the distribution repository may publish plugin releases.'
   }
-  Write-Host 'Plugin version and distribution boundary tests passed.'
+  $null = New-Item -ItemType Directory plugins/other
+  @{id='official.other'; official=$true; runtime='nsh-extension'; version='0.3.0'; beta=$true} | ConvertTo-Json |
+    Set-Content plugins/other/plugin.json
+  Assert-Rejected { Get-PluginSelection '{"plugin":"","sample":false}' }
+  Assert-Rejected { Get-PluginSelection '{"plugin":"sample,../invalid"}' }
+  $selection = '{"sample":true,"plugin":"sample, other","other":true}'
+  if (@(Get-PluginSelection $selection).Count -ne 2 -or (Get-PluginSelection '{"plugin":"sample"}').Name -ne 'sample') {
+    throw 'Incorrect single or combined plugin selection.'
+  }
+  # Provide the pair normally emitted by the native package verifier.
+  @'
+param($Plugin, $OutDir, [switch]$RegistryOnly)
+$source = Get-PluginSource $Plugin
+$item = $source.Manifest
+$packages = @{}
+$null = New-Item -ItemType Directory -Force $OutDir
+foreach ($arch in 'windows-x64','windows-arm64') {
+  $file = "$($item.id)-$arch.vfplugin"
+  $file | Set-Content "$OutDir/$file"
+  $packages[$arch] = @{assetName = $file; url = 'local'; sha256 = 'a' * 64}
+}
+$item | Add-Member -NotePropertyName packages -NotePropertyValue $packages
+@{plugins = @($item)} | ConvertTo-Json -Depth 10 | Set-Content "$OutDir/plugins-registry.json"
+'@ | Set-Content scripts/package-plugins.ps1
+  $catalog = @{ schemaVersion = 1; plugins = @(@{id = 'official.other'; version = '0.2.0'}) }
+  $tag = 'plugins-2027.01.02-42'
+  New-VerifiedPluginBatch -Selection $selection -Tag $tag -Commit ('c' * 40) -Catalog $catalog
+  $batch = Get-Content .nsh/verified/plugins-registry.json -Raw | ConvertFrom-Json -AsHashtable
+  if ($batch.batchTag -cne $tag -or $batch.plugins.Count -ne 2 -or
+      @(Get-ChildItem .nsh/verified/*.vfplugin).Count -ne 4) { throw 'Incomplete batch.' }
+  foreach ($item in $batch.plugins) {
+    foreach ($arch in 'windows-x64','windows-arm64') {
+      $url = "https://github.com/$($config.repository)/releases/download/$tag/$($item.id)-$arch.vfplugin"
+      if ($item.packages[$arch].url -cne $url) { throw "Wrong batch URL for $arch." }
+    }
+  }
+  Write-Host 'Plugin selection, version and batch tests passed.'
 } finally {
   Pop-Location
   $resolved = (Resolve-Path -LiteralPath $root).Path

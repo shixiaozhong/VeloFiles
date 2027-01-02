@@ -64,15 +64,22 @@ VeloFiles 仅支持官方插件，包括纯原生、纯界面和混合插件。�
 - 脚本检查并同步 `plugin.json`、`Cargo.toml` 和 `Cargo.lock` 的插件自身版本，不升级依赖。保持插件 ID 不变。新插件按现有目录结构命名，Cargo 包名使用 `velofiles-目录名`。
 - 使用扩展 API 判断兼容性。带界面的插件声明 `ui.api`，纯原生插件声明 `extensionApi`。当前值为 `"1.0"`，必须与宿主一致。历史纯原生包未声明 API 时按 1.0 处理，仍需通过沙箱和权限检查。独立发版无需修改宿主版本或 Build。
 
-### 独立发版
+### 按批次发布插件
 
-新增插件和插件更新都通过 **Release plugin** 单独发布。仅将插件代码合入 `main` 或发布新版 VeloFiles，不会使该插件版本上线。
+将改动合入 `main` 后，在 [Release plugins](https://github.com/shixiaozhong/VeloFiles/actions/workflows/release-plugin.yml) 中选择 **Run workflow**，分支选 `main`，勾选一个或多个插件。也可在附加输入框填写用逗号分隔的插件目录名。两种输入合并后去重，至少选一个插件。新增插件时同步在工作流中添加以目录名为键的布尔选项。
 
-1. 运行 `cargo test --locked --manifest-path plugins/smart-collections/Cargo.toml` 和相关界面测试。可用 `./scripts/package-plugins.ps1 -Plugin smart-collections -Arch x64 -KeyFile <密钥文件>` 验证单插件打包。默认输出到 `.nsh/plugin-releases/plugin-smart-collections-v版本号/`，不会覆盖全量开发目录。
-2. 将改动合入 `main`，在 GitHub Actions 的 **Release plugin** 中选择 **Run workflow**，分支选 `main`，输入 `smart-collections`。也可以执行 `gh workflow run release-plugin.yml --ref main -f plugin=smart-collections`。
-3. 主仓库 `shixiaozhong/VeloFiles` 保留源码和签名密钥。**Release plugin** 在主仓库只有读取权限，构建、签名并复验 Windows x64 和 ARM64 两个包。重跑已发布的版本时，工作流从分发仓库取回原包并对照源码清单验签。
-4. `distribute` 作业使用 `VELOFILES_PLUGINS_DEPLOY_KEY` 向 [VeloFiles-Plugins](https://github.com/shixiaozhong/VeloFiles-Plugins) 的临时分支 `incoming/<运行编号>-<尝试次数>` 提交两个签名包和单插件清单。该 SSH 部署密钥只对分发仓库可写。
-5. 分发仓库的 **Publish official plugins** 核对包名、下载地址、大小和 SHA-256，上传并复核附件，再发布独立 Release（Beta 标记为预发布）并向[市场索引](https://raw.githubusercontent.com/shixiaozhong/VeloFiles-Plugins/plugin-registry/plugins-registry.json)追加版本。成功后删除本次临时分支，主仓库作业再检查索引中的版本和包信息。若发布中断，在分发仓库中重跑该临时分支对应的失败任务，以复用原始签名包。
+命令行可沿用单插件参数，也可以一次发布多个插件。
+
+```powershell
+gh workflow run release-plugin.yml --ref main -f plugin=smart-collections
+gh workflow run release-plugin.yml --ref main -f plugin=dev-snippets,file-hasher
+```
+
+1. 各插件保留独立版本、Beta 状态和扩展 API。发版前运行对应测试，例如 `cargo-fast test --locked --manifest-path plugins/smart-collections/Cargo.toml`。可用 `./scripts/package-plugins.ps1 -Plugin smart-collections -Arch x64 -KeyFile <密钥文件>` 验证单插件打包。
+2. 主仓库只读工作流依次构建选中的插件，x64 和 ARM64 两个作业并行。每个插件在独立目录签名和复验。已发布版本复用原包和原地址，不覆盖历史记录。整批均已发布时跳过创建 Release。
+3. `distribute` 作业使用仅对 [VeloFiles-Plugins](https://github.com/shixiaozhong/VeloFiles-Plugins) 可写的 `VELOFILES_PLUGINS_DEPLOY_KEY`，将全部签名包和一份清单提交到该仓库的临时分支 `incoming/<运行编号>-<尝试次数>`。源码和签名密钥留在主仓库。
+4. 分发仓库按工作流首次启动的 UTC 日期和运行编号命名批次，例如 `Plugins 2027.01.02 #42`，标签为 `plugins-2027.01.02-42`。每个新版本在同一条 Release 中各有两个架构的独立附件。清单 `plugins-registry.json` 只列出本批新增版本。说明表逐项标注 Beta，整批均为 Beta 时标记为预发布。
+5. 全部附件的大小和 SHA-256 校验通过后发布，再一次性向[市场索引](https://raw.githubusercontent.com/shixiaozhong/VeloFiles-Plugins/plugin-registry/plugins-registry.json)追加整批记录。客户端按插件和架构下载单个包。发布成功后自动删除临时分支，主仓库逐项核对索引。若中断，在分发仓库重跑原临时分支对应的失败任务以复用签名包。
 
 #### 主程序与旧客户端
 
@@ -92,7 +99,7 @@ VeloFiles 仅支持官方插件，包括纯原生、纯界面和混合插件。�
 
 ### 官方插件签名与发版
 
-只有 **Release plugin** 的 x64 和 ARM64 打包步骤从 GitHub Actions 仓库 Secret `VELOFILES_PLUGIN_SIGNING_SEED` 读取插件密钥。打包脚本在运行 Cargo 前清除该环境变量，通过标准输入把种子交给签名工具。每个压缩包都经过安装预检和源码清单比对。合并产物时，`-RegistryOnly` 使用内置公钥重新验证两个架构的所有预期包，拒绝缺包、多余包和未通过验证的包。普通 CI 仅在临时检出目录使用一次性密钥和测试公钥。
+只有 **Release plugins** 的 x64 和 ARM64 打包步骤从 GitHub Actions 仓库 Secret `VELOFILES_PLUGIN_SIGNING_SEED` 读取插件密钥。打包脚本在运行 Cargo 前清除该环境变量，通过标准输入把种子交给签名工具。每个压缩包都经过安装预检和源码清单比对。合并产物时，`-RegistryOnly` 使用内置公钥重新验证两个架构的所有预期包，拒绝缺包、多余包和未通过验证的包。普通 CI 仅在临时检出目录使用一次性密钥和测试公钥。
 
 包含 UI 的插件还需要设置本地环境变量 `VELOFILES_UI_KEY_FILE` 和 `VELOFILES_UI_CERT_FILE`。工作流分别从 `VELOFILES_UI_KEY_B64` 和 `VELOFILES_UI_CERT_B64` 读取对应文件的 Base64 内容，证书须由 `nsh.json` 的官方扩展根签发。
 

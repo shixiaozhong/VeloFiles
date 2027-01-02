@@ -59,7 +59,7 @@ try {
     $written += $leaf
   }
   $result = Get-PluginSource $Name
-  Write-Host "$Name $old -> $next ($status). Release tag: $($result.Tag)"
+  Write-Host "$Name $old -> $($result.Version) ($status). Ready for batch selection."
 } catch {
   foreach ($leaf in $written) {
     [IO.File]::WriteAllText((Join-Path $source.Directory $leaf), $source.Files[$leaf])

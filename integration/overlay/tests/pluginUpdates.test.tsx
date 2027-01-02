@@ -19,6 +19,37 @@ function release(version: string, api = "1.0"): OfficialPluginCatalogItem {
   };
 }
 
+function batchItem(name: string, version: string, tag = "plugins-2027.01.02-12") {
+  const item = release(version);
+  item.id = "official." + name;
+  const pkg = item.packages[platform];
+  pkg.assetName = item.id + "-" + platform + ".vfplugin";
+  pkg.url = pluginRepo + "/releases/download/" + tag + "/" + pkg.assetName;
+  return item;
+}
+
+test("keeps versions independent in batches and restricts their download paths", () => {
+  const first = batchItem("dev-snippets", "1.2.0");
+  const second = batchItem("file-hasher", "2.0.0");
+  second.beta = true;
+  const next = batchItem("file-hasher", "2.1.0", "plugins-2027.01.02-13");
+  const catalog = initialPluginCatalog([release("1.1.0"), first, second], platform);
+  expect(catalog.length).toBe(2);
+  expect(hasNewerPlugin("1.1.0", catalog[0])).toBe(true);
+  expect(catalog[1].beta).toBe(true);
+  const updated = mergePluginCatalog(catalog, [next], platform);
+  expect(updated[0].version).toBe("1.2.0");
+  expect(updated[1].version).toBe("2.1.0");
+  const pkg = first.packages[platform];
+  const url = pkg.url;
+  for (const bad of [url.replace(pluginRepo, appRepo), url.replace(pluginRepo, pluginRepo + "-fork"),
+    url.replace("2027.01.02-12", "2027.01.02"), url.replace("dev-snippets", "file-hasher"),
+    url.replace("2027.01", "2027.13"), url + "?mirror=1", url + "/extra"]) {
+    pkg.url = bad;
+    expect(isRegistryEntry(first, platform)).toBe(false);
+  }
+});
+
 test("compares SemVer including numeric prereleases, ignores build metadata and rejects invalid versions", () => {
   expect(hasNewerPlugin("1.9.0", release("1.10.0"))).toBe(true);
   expect(hasNewerPlugin("1.10.0", release("1.9.0"))).toBe(false);
@@ -123,7 +154,7 @@ test("checks installed plugin updates in Settings, throttles re-entry and suppor
     storage: { "explorer.prefs.v1": JSON.stringify({ updateRouteMode: "github" }) },
     network: {
       [PLUGIN_INDEX_URL]: () => ({
-        body: { schemaVersion: 1, plugins: [release(++checks === 1 ? "90.0.0" : "91.0.0")] },
+        body: { schemaVersion: 1, plugins: [batchItem("dev-snippets", ++checks === 1 ? "90.0.0" : "91.0.0")] },
       }),
     },
     modules: { "plugin-host": {
@@ -159,13 +190,17 @@ test("checks installed plugin updates in Settings, throttles re-entry and suppor
 });
 
 test("sends uncached downloads to the native host for checksum verification before review", async () => {
-  const item = release("93.0.0");
+  const item = batchItem("dev-snippets", "93.0.0");
+  const other = batchItem("file-hasher", "92.0.0");
+  other.name = "Other plugin";
+  let otherDownloads = 0;
   const app = await open(APP_ENTRY, {
     ...DESKTOP,
     storage: { "explorer.prefs.v1": JSON.stringify({ updateRouteMode: "github" }) },
     network: {
-      [PLUGIN_INDEX_URL]: { body: { schemaVersion: 1, plugins: [item] } },
+      [PLUGIN_INDEX_URL]: { body: { schemaVersion: 1, plugins: [item, other] } },
       [item.packages[platform].url]: { body: "abc" },
+      [other.packages[platform].url]: () => { otherDownloads++; return { body: "other" }; },
     },
     modules: { "plugin-host": {
       "PluginHost.scanPluginInventory": { installed: [], legacyOfficialIds: [] },
@@ -180,6 +215,7 @@ test("sends uncached downloads to the native host for checksum verification befo
   await app.waitUntil(() => app.texts().some((text) =>
     text.includes("SHA-256 mismatch") && text.includes("ba7816bf8f01cfea414140de5dae2223")));
   expect(app.shows("id:plugin-review-approve")).toBe(false);
+  expect(otherDownloads).toBe(0);
 });
 
 test("falls back to the app registry on a broken index and keeps the last good list offline", async () => {

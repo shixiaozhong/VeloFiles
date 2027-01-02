@@ -1,18 +1,62 @@
-name: Release plugin
+name: Release plugins
 
 on:
   workflow_dispatch:
     inputs:
       plugin:
-        description: Plugin directory name (for example smart-collections)
-        required: true
+        description: Additional plugin directories (comma-separated)
+        required: false
         type: string
+      ambient-wallpaper:
+        description: 'Ambient Wallpaper & Opacity'
+        type: boolean
+        default: false
+      batch-number:
+        description: 'Batch Number Files'
+        type: boolean
+        default: false
+      dev-snippets:
+        description: 'Developer Path Snippets'
+        type: boolean
+        default: false
+      export-tree:
+        description: 'Directory Tree Exporter'
+        type: boolean
+        default: false
+      file-hasher:
+        description: 'File Hasher & Verifier'
+        type: boolean
+        default: false
+      file-preview-pack:
+        description: 'File Preview Extensions'
+        type: boolean
+        default: false
+      git-integration:
+        description: 'Git Integration'
+        type: boolean
+        default: false
+      image-tools:
+        description: 'Batch Image Converter & Optimizer'
+        type: boolean
+        default: false
+      raw-psd-preview:
+        description: 'PSD & Camera RAW Preview'
+        type: boolean
+        default: false
+      smart-collections:
+        description: 'Smart Collections'
+        type: boolean
+        default: false
+      smart-organize:
+        description: 'Smart Organizer'
+        type: boolean
+        default: false
 
 permissions:
   contents: read
 
 concurrency:
-  group: release-plugin-${{ inputs.plugin }}
+  group: release-plugin-batch
   cancel-in-progress: false
 
 defaults:
@@ -20,7 +64,7 @@ defaults:
     shell: pwsh
 
 env:
-  PLUGIN: ${{ inputs.plugin }}
+  SELECTION: ${{ toJSON(inputs) }}
   NSH_VERSION: "0.12.0"
   CARGO_INCREMENTAL: "0"
   CARGO_TERM_COLOR: always
@@ -66,16 +110,18 @@ jobs:
       - uses: native-shell/setup-nsh@v1
         with:
           version: ${{ env.NSH_VERSION }}
-      - name: Validate version and test the selected plugin
+      - name: Validate and test all selected plugins
         env:
           CARGO_PROFILE_DEV_DEBUG: "0"
         run: |
-          . ./scripts/plugin-version.ps1
-          $source = Get-PluginSource $env:PLUGIN
-          if ($source.Manifest.runtime -eq 'sidecar') {
-            cargo test --locked --manifest-path (Join-Path $source.Directory 'Cargo.toml') --target-dir .nsh/test-target
+          . ./scripts/plugin-batch.ps1
+          foreach ($source in Get-PluginSelection $env:SELECTION) {
+            if ($source.Manifest.runtime -eq 'sidecar') {
+              cargo test --locked --manifest-path (Join-Path $source.Directory 'Cargo.toml') --target-dir .nsh/test-target
+              if ($LASTEXITCODE) { throw "Tests failed for $($source.Name)." }
+            }
           }
-      - name: Package and sign one plugin
+      - name: Package and sign each selected plugin
         env:
           VELOFILES_PLUGIN_SIGNING_SEED: ${{ secrets.VELOFILES_PLUGIN_SIGNING_SEED }}
           UI_KEY_B64: ${{ secrets.VELOFILES_UI_KEY_B64 }}
@@ -90,14 +136,21 @@ jobs:
               $env:VELOFILES_UI_CERT_FILE = "$file.cert"
             }
             $env:UI_KEY_B64 = $env:UI_CERT_B64 = $null
-            ./scripts/package-plugins.ps1 -Plugin $env:PLUGIN -Arch ${{ matrix.arch }} -OutDir .nsh/standalone
+            . ./scripts/plugin-batch.ps1
+            $seed = $env:VELOFILES_PLUGIN_SIGNING_SEED
+            $uiKey, $uiCert = $env:VELOFILES_UI_KEY_FILE, $env:VELOFILES_UI_CERT_FILE
+            foreach ($source in Get-PluginSelection $env:SELECTION) {
+              # The packager clears the environment before invoking build tools.
+              $env:VELOFILES_PLUGIN_SIGNING_SEED = $seed
+              ./scripts/package-plugins.ps1 -Plugin $source.Name -Arch ${{ matrix.arch }} -OutDir ".nsh/standalone/$($source.Name)" -UiKey $uiKey -UiCert $uiCert
+            }
           } finally {
             Remove-Item -LiteralPath "$file.secret","$file.cert" -Force -ErrorAction SilentlyContinue
           }
       - uses: actions/upload-artifact@v4
         with:
           name: plugin-${{ matrix.arch }}
-          path: .nsh/standalone/*.vfplugin
+          path: .nsh/standalone/*/*.vfplugin
           if-no-files-found: error
       - name: Save plugin release Rust cache
         if: ${{ !cancelled() && steps.plugin-release-cache.outputs.cache-hit != 'true' && steps.plugin-release-cache.outputs.cache-primary-key != '' }}
@@ -113,6 +166,9 @@ jobs:
           key: ${{ steps.plugin-release-cache.outputs.cache-primary-key }}
 
   verify:
+    permissions:
+      contents: read
+      actions: read
     needs: build
     if: github.repository == 'shixiaozhong/VeloFiles' && github.ref == 'refs/heads/main'
     runs-on: windows-latest
@@ -139,32 +195,27 @@ jobs:
           pattern: plugin-*
           path: .nsh/standalone
           merge-multiple: true
-      - name: Verify the signed pair and pin the source revision
+      - name: Prepare one verified batch using the original run date
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
-          . ./scripts/plugin-version.ps1
-          $source = Get-PluginSource $env:PLUGIN
-          $repo = (Get-Content plugin-registry.json -Raw | ConvertFrom-Json).repository
-          $dir = '.nsh/standalone'
-          $existing = git ls-remote --tags "https://github.com/$repo.git" "refs/tags/$($source.Tag)"
-          if ($LASTEXITCODE) { throw 'Cannot check published plugin tags.' }
-          if ($existing) {
-            # Never replace signed bytes on a retry, even if a rebuild differs.
-            foreach ($arch in 'windows-x64','windows-arm64') {
-              $name = "$($source.Manifest.id)-$arch.vfplugin"
-              Invoke-WebRequest "https://github.com/$repo/releases/download/$($source.Tag)/$name" -OutFile "$dir/$name"
-            }
-          }
-          ./scripts/package-plugins.ps1 -Plugin $env:PLUGIN -OutDir $dir -RegistryOnly
-          $file = "$dir/plugins-registry.json"
-          $index = Get-Content $file -Raw | ConvertFrom-Json -AsHashtable
-          $index.plugins[0]['sourceCommit'] = $env:GITHUB_SHA
-          $index | ConvertTo-Json -Depth 20 | Set-Content $file -Encoding utf8NoBOM
+          . ./scripts/plugin-batch.ps1
+          $created = gh api "repos/$env:GITHUB_REPOSITORY/actions/runs/$env:GITHUB_RUN_ID" --jq .created_at
+          if ($LASTEXITCODE) { throw 'Cannot determine batch date.' }
+          $env:GH_TOKEN = $null
+          $date = $created.Substring(0,10).Replace('-', '.')
+          $config = Get-Content plugin-registry.json -Raw | ConvertFrom-Json
+          git fetch --quiet --no-tags --depth=1 "https://github.com/$($config.repository).git" "refs/heads/$($config.branch)"
+          if ($LASTEXITCODE) { throw 'Cannot fetch the published catalog.' }
+          $catalog = git show FETCH_HEAD:plugins-registry.json | ConvertFrom-Json -AsHashtable
+          if ($LASTEXITCODE) { throw 'Cannot read the published catalog.' }
+          New-VerifiedPluginBatch -Selection $env:SELECTION -Tag "plugins-$date-$env:GITHUB_RUN_NUMBER" -Commit $env:GITHUB_SHA -Catalog $catalog
       - uses: actions/upload-artifact@v4
         with:
           name: verified-release
           path: |
-            .nsh/standalone/*.vfplugin
-            .nsh/standalone/plugins-registry.json
+            .nsh/verified/*.vfplugin
+            .nsh/verified/plugins-registry.json
           if-no-files-found: error
           retention-days: 1
 
@@ -184,13 +235,14 @@ jobs:
         with:
           name: verified-release
           path: incoming
-      - name: Transfer only the verified pair and manifest to VeloFiles-Plugins
+      - name: Transfer the verified batch to VeloFiles-Plugins
         run: |
           set -euo pipefail
           ref="refs/heads/incoming/$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
           git add -- incoming/*.vfplugin incoming/plugins-registry.json
-          [[ "$(git diff --cached --name-only | wc -l)" -eq 3 ]]
-          git -c user.name=github-actions -c user.email=41898282+github-actions[bot]@users.noreply.github.com commit -m "Transfer verified packages for $PLUGIN from $GITHUB_SHA"
+          count=$(jq -e '.plugins | length | select(. > 0)' incoming/plugins-registry.json)
+          [[ "$(git diff --cached --name-only | wc -l)" -eq $((2 * count + 1)) ]]
+          git -c user.name=github-actions -c user.email=41898282+github-actions[bot]@users.noreply.github.com commit -m "Transfer $count verified plugins from $GITHUB_SHA"
           git push origin "HEAD:$ref"
           # The receiver removes this branch only after publication succeeds.
           for attempt in {1..40}; do
@@ -198,8 +250,8 @@ jobs:
             if [[ -z "$pending" ]]; then
               git fetch --no-tags origin refs/heads/plugin-registry
               git show FETCH_HEAD:plugins-registry.json | jq -e --slurpfile request incoming/plugins-registry.json '
-                $request[0].plugins[0] as $item |
-                any(.plugins[]; .id == $item.id and .version == $item.version and .packages == $item.packages)'
+                .plugins as $catalog | all($request[0].plugins[]; . as $item |
+                  any($catalog[]; .id == $item.id and .version == $item.version and .packages == $item.packages))'
               exit 0
             fi
             sleep 10

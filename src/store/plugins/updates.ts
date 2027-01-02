@@ -46,6 +46,7 @@ export function hasOfficialAsset(item: OfficialPluginCatalogItem, platform: stri
   if (!prefix) return false;
   const [tag, file, ...extra] = pkg.url.slice(prefix.length).split("/");
   return !extra.length && file === asset && (tag === "v0.6.0"
+    || (prefix === pluginDownloads && /^plugins-[0-9]{4}\.(0[1-9]|1[0-2])\.(0[1-9]|[12][0-9]|3[01])-[1-9][0-9]*$/.test(tag))
     || tag === `plugin-${item.id.split(".")[1]}-v${item.version}`);
 }
 
