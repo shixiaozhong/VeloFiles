@@ -191,7 +191,9 @@ fn live_development_trees() {
     FIXTURE_DIR.set(path.join("cache")).unwrap();
     let repos = PathBuf::from(std::env::var_os("VELOFILES_TEST_REPOS").unwrap());
     let npm = PathBuf::from(std::env::var_os("VELOFILES_TEST_NPM").unwrap());
-    let cache = repos.join(r"huacnlee-cargo\home\targets");
+    let extra = std::env::var_os("VELOFILES_TEST_EXTRA_SUBDIR")
+        .map(|sub| repos.join(sub))
+        .filter(|dir| dir.is_dir());
     for (base, ntfs) in [(&repos, false), (&npm, true)] {
         let root = &base.to_str().unwrap()[..3];
         let drive = list_fixed_drives(&[root.to_owned()])
@@ -233,8 +235,9 @@ fn live_development_trees() {
             measure(&svc, "npm", base, true);
         } else {
             measure(&svc, "repos", base, false);
-            measure(&svc, "cargo", &cache, false);
-            measure(&svc, "shared", &cache.join("shared-deps"), false);
+            if let Some(extra) = &extra {
+                measure(&svc, "extra", extra, false);
+            }
         }
     }
 }

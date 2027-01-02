@@ -2,7 +2,8 @@
 use crate::FolderSizeChanges;
 use crate::volume::VolumeIndex;
 use std::collections::HashMap;
-use std::time::{Duration, Instant, SystemTime};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::{Duration, Instant};
 
 #[path = "../../shared/folder_size_key.rs"]
 mod key;
@@ -58,13 +59,16 @@ impl History {
     pub(crate) fn expire_keys(&mut self, next: i64) {
         self.latest.clear();
         self.floor = next;
+        #[cfg(windows)]
+        if let Ok(mut links) = self.linked.lock() {
+            links.clear();
+        }
     }
     pub(crate) fn since(&mut self, journal: u64, next: i64, cursor: &str) -> FolderSizeChanges {
+        static EPOCH_SEQ: AtomicU64 = AtomicU64::new(1);
         if !self.active() {
-            let stamp = SystemTime::now()
-                .duration_since(SystemTime::UNIX_EPOCH)
-                .unwrap_or_default();
-            self.epoch = format!("{journal:x}-{}-{}", std::process::id(), stamp.as_nanos());
+            let seq = EPOCH_SEQ.fetch_add(1, Ordering::Relaxed);
+            self.epoch = format!("{journal:x}-{}-{seq}", std::process::id());
             self.floor = next;
         }
         self.last_query = Some(Instant::now());
@@ -161,6 +165,27 @@ mod tests {
     use super::*;
     use crate::service_ipc::{PipeRequest, PipeResponse};
     use crate::volume::NTFS_ROOT_FRN;
+
+    #[test]
+    fn expire_keys_prunes_linked_ids_and_resets_use_monotonic_epochs() {
+        let mut h = History::default();
+        let first = h.since(7, 10, "").cursor;
+        #[cfg(windows)]
+        {
+            h.linked.lock().unwrap().insert([1u8; 16]);
+            assert_eq!(h.linked.lock().unwrap().len(), 1);
+        }
+        h.expire_keys(11);
+        #[cfg(windows)]
+        assert!(h.linked.lock().unwrap().is_empty());
+
+        h.reset();
+        let second = h.since(7, 12, "").cursor;
+        assert_ne!(
+            first.split_once(':').unwrap().0,
+            second.split_once(':').unwrap().0
+        );
+    }
 
     #[test]
     fn file_edits_and_moves_invalidate_ancestors_and_both_names() {

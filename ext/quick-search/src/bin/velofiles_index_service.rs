@@ -6,9 +6,11 @@
 //!
 //! Modes:
 //! - (no args): Windows Service Control Manager entry point
-//! - `--install`: Copy to `%ProgramData%\VeloFiles\VeloFilesIndexService.exe`, remove any legacy
-//!   `NshIndexService`, register SCM service, and start it
-//! - `--uninstall`: Stop and delete `VeloFilesIndexService` (and any legacy `NshIndexService`)
+//! - `--install` / `--install-managed` / `--update-managed`: Copy to
+//!   `%ProgramData%\VeloFiles\VeloFilesIndexService.exe`, remove any legacy `NshIndexService`,
+//!   register SCM service, and start it
+//! - `--uninstall` / `--uninstall-managed`: Stop and delete `VeloFilesIndexService` (and any legacy
+//!   `NshIndexService`)
 //! - `--console`: Run the index + Named Pipe server in the foreground for diagnostics
 
 #[cfg(windows)]

@@ -26,9 +26,28 @@ pub(crate) struct Cache {
     order: VecDeque<PathBuf>,
 }
 
+fn normalize_cache_path(path: &Path) -> PathBuf {
+    let raw = path.to_string_lossy();
+    let replaced = raw.replace('/', "\\");
+    let trimmed = if replaced.len() > 3 {
+        replaced.trim_end_matches('\\')
+    } else {
+        replaced.as_str()
+    };
+    #[cfg(windows)]
+    {
+        PathBuf::from(trimmed.to_lowercase())
+    }
+    #[cfg(not(windows))]
+    {
+        PathBuf::from(trimmed)
+    }
+}
+
 impl Cache {
     pub fn get(&self, path: &Path) -> Option<Total> {
-        self.values.get(path).map(|(_, total)| *total)
+        let key = normalize_cache_path(path);
+        self.values.get(&key).map(|(_, total)| *total)
     }
 
     pub fn insert(&mut self, epoch: u64, path: &Path, total: Total) {
@@ -36,7 +55,8 @@ impl Cache {
         if self.epoch != epoch {
             return;
         }
-        if let Some(entry) = self.values.get_mut(path) {
+        let key = normalize_cache_path(path);
+        if let Some(entry) = self.values.get_mut(&key) {
             entry.1 = total;
             return;
         }
@@ -45,11 +65,9 @@ impl Cache {
         {
             self.values.remove(&old);
         }
-        self.order.push_back(path.to_owned());
-        self.values.insert(
-            path.to_owned(),
-            (change_key(&path.to_string_lossy()), total),
-        );
+        self.order.push_back(key.clone());
+        self.values
+            .insert(key, (change_key(&path.to_string_lossy()), total));
     }
 
     fn invalidate(&mut self, mut matches: impl FnMut(&Path, &str) -> bool) {
@@ -66,14 +84,13 @@ pub(crate) fn apply(
     subtrees: Vec<String>,
     displayed: Vec<String>,
 ) -> Vec<String> {
+    let norm_root = root.replace('/', "\\").to_lowercase();
     let keys: HashSet<_> = keys.into_iter().collect();
     let subtrees: HashSet<_> = subtrees.into_iter().collect();
     let matches = |path: &Path, key: &str| {
         if reset {
-            return path
-                .to_string_lossy()
-                .get(..root.len())
-                .is_some_and(|p| p.eq_ignore_ascii_case(&root));
+            let norm = path.to_string_lossy().replace('/', "\\").to_lowercase();
+            return norm.starts_with(&norm_root);
         }
         keys.contains(key)
             || (!subtrees.is_empty()
@@ -81,7 +98,10 @@ pub(crate) fn apply(
                     .ancestors()
                     .any(|p| subtrees.contains(&change_key(&p.to_string_lossy()))))
     };
-    CACHE.lock().unwrap().invalidate(matches);
+    CACHE
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .invalidate(matches);
     displayed
         .into_iter()
         .filter(|p| matches(Path::new(p), &change_key(p)))
@@ -89,7 +109,7 @@ pub(crate) fn apply(
 }
 
 pub(crate) fn forget(paths: Vec<String>) {
-    let mut cache = CACHE.lock().unwrap();
+    let mut cache = CACHE.lock().unwrap_or_else(|e| e.into_inner());
     if paths.is_empty() {
         cache.invalidate(|_, _| true);
         return;
@@ -109,7 +129,7 @@ pub(crate) fn forget(paths: Vec<String>) {
         .collect();
     cache.invalidate(|path, key| {
         ancestors.contains(key) || {
-            let normalized = path.to_string_lossy().to_lowercase();
+            let normalized = path.to_string_lossy().replace('/', "\\").to_lowercase();
             Path::new(&normalized)
                 .ancestors()
                 .any(|a| roots.contains(a.to_string_lossy().trim_end_matches('\\')))
@@ -120,6 +140,37 @@ pub(crate) fn forget(paths: Vec<String>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn case_and_slash_variants_share_cache_and_invalidate_cleanly() {
+        let _guard = CACHE_TEST.lock().unwrap_or_else(|e| e.into_inner());
+        forget(vec![]);
+        let epoch = CACHE.lock().unwrap_or_else(|e| e.into_inner()).epoch;
+        let expected = Total {
+            bytes: 99,
+            files: 3,
+        };
+        CACHE.lock().unwrap_or_else(|e| e.into_inner()).insert(
+            epoch,
+            Path::new(r"C:\Repo\Src"),
+            expected,
+        );
+        assert_eq!(
+            CACHE
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .get(Path::new("c:/repo/src/")),
+            Some(expected)
+        );
+        forget(vec!["c:/repo".to_owned()]);
+        assert_eq!(
+            CACHE
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .get(Path::new(r"C:\Repo\Src")),
+            None
+        );
+    }
 
     #[test]
     fn invalidated_scan_cannot_resurrect_stale_sizes() {

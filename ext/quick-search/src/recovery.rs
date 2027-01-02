@@ -11,6 +11,8 @@ use std::{
     time::{Duration, Instant},
 };
 
+const MAX_RECOVERY_CATCHUPS: u32 = 3;
+
 #[derive(Debug)]
 pub(crate) struct Recovery {
     drive: FixedDrive,
@@ -19,6 +21,7 @@ pub(crate) struct Recovery {
     // ReFS name notifications cannot be applied to the empty recovery slot.
     // If one races publication, replay only the new tail on the worker.
     names_changed: Arc<AtomicBool>,
+    catchups: u32,
     retry_at: Instant,
     failures: u32,
     started: Instant,
@@ -64,6 +67,7 @@ impl VolumeIndex {
             ticket: Arc::new(()),
             job: None,
             names_changed: Arc::default(),
+            catchups: 0,
             retry_at: Instant::now(),
             failures: 0,
             started: Instant::now(),
@@ -98,7 +102,10 @@ impl VolumeIndex {
             };
             // Serialized with the path watcher. No filesystem access, journal
             // replay or traversal of the rebuilt volume under the corpus lock.
-            if !state.names_changed.load(Ordering::Acquire) {
+            // Cap consecutive tail catch-ups so continuous writes cannot livelock publication.
+            if !state.names_changed.load(Ordering::Acquire)
+                || state.catchups >= MAX_RECOVERY_CATCHUPS
+            {
                 fresh.recoveries = self.recoveries.wrapping_add(1);
                 crate::diagnostics::record(
                     &self.root,
@@ -113,6 +120,7 @@ impl VolumeIndex {
                 *self = fresh;
                 return;
             }
+            state.catchups = state.catchups.saturating_add(1);
             Some((fresh, serial))
         } else {
             if Instant::now() < state.retry_at {
@@ -189,6 +197,40 @@ mod tests {
         // Publishing an already checked result requires no access to this fictitious drive.
         assert_eq!(slot.root, "prepared");
         assert_eq!(slot.recoveries, 1);
+    }
+
+    #[test]
+    fn continuous_writes_do_not_livelock_recovery_publication() {
+        let drive = FixedDrive {
+            root: String::from("invalid"),
+            is_ntfs: false,
+        };
+        let mut slot = VolumeIndex::pending_drive(drive, false, false);
+        for _ in 0..MAX_RECOVERY_CATCHUPS {
+            let state = slot.recovery.as_mut().unwrap();
+            state.names_changed.store(true, Ordering::Release);
+            state.job = Some(std::thread::spawn(|| {
+                Some((VolumeIndex::new("prepared".into()), 1))
+            }));
+            while !state.job.as_ref().unwrap().is_finished() {
+                std::thread::yield_now();
+            }
+            slot.progress_resync();
+            assert!(slot.is_resyncing());
+            let _ = slot.recovery.as_mut().unwrap().job.take().unwrap().join();
+        }
+        // After exhausting bounded catch-up passes, publication succeeds even if writes continue.
+        let state = slot.recovery.as_mut().unwrap();
+        state.names_changed.store(true, Ordering::Release);
+        state.job = Some(std::thread::spawn(|| {
+            Some((VolumeIndex::new("prepared".into()), 1))
+        }));
+        while !state.job.as_ref().unwrap().is_finished() {
+            std::thread::yield_now();
+        }
+        slot.progress_resync();
+        assert!(!slot.is_resyncing());
+        assert_eq!(slot.root, "prepared");
     }
 
     #[test]

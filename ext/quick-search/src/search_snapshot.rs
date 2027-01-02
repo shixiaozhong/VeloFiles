@@ -287,8 +287,10 @@ pub(crate) fn rebuild(
     eprintln!("{} scan complete, replaying names", drive.root);
     let now = Point::current(drive).filter(|p| p.serial == start.serial)?;
     catch_up(&mut v, now, active)?;
-    if let Some(path) = now.path().filter(|_| v.unique_ids()) {
-        let _ = save(&path, &v, now, v.next_usn, active);
+    if let Some(end) = Point::current(drive).filter(|p| p.serial == start.serial)
+        && let Some(path) = end.path().filter(|_| v.unique_ids())
+    {
+        let _ = save(&path, &v, end, v.next_usn, active);
     }
     Some((v, start.serial))
 }

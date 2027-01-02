@@ -43,7 +43,7 @@ Search runs by default after preferences load. A saved `quickSearchEnabled: fals
 | Off | Off | Release this client's demand and enter standby after the last client leaves |
 | On | Off | File names and live search updates |
 | Off | On | Journal cursors and on-demand directory aggregates without file-name or application tables |
-| On | On | Shared volume state and a combined cold traversal on eligible ReFS drives |
+| On | On | Shared volume state; cold search builds the name index independently, and folder size requests restore or walk each drive on demand |
 
 The service combines requests by pipe client process. Sessions refresh roughly every six seconds and expire after twenty seconds without a heartbeat. If the service is unavailable, elevated processes can index locally. Standard accounts fall back to user-folder search and recursive sizing. A size-only client does not wake a legacy search service.
 
@@ -52,13 +52,13 @@ Search uses `search_session` and `visible_search`. Only a server reporting `filt
 A service in the error state retries on demand at most once every 30 seconds. An individual NTFS or ReFS scan failure retries independently with a delay ranging from 2 to 60 seconds. The recovery worker replays the final journal entries outside the shared write lock. If a ReFS notification races publication, the worker catches up again from its last cursor. Active searches refresh after recovery. The client retains its working local index until the replacement is ready. To test access and recovery with disposable ACLs and isolated pipes, run the elevated test below with the same ReFS fixture directory as the session tests.
 
 ```powershell
-cargo-fast test --release --locked --offline --manifest-path ext/quick-search/Cargo.toml --features service-tests --bin VeloFilesIndexService service_app::maintenance_tests::access::live_access -- --exact --ignored --nocapture
+cargo test --release --locked --offline --manifest-path ext/quick-search/Cargo.toml --features service-tests --bin VeloFilesIndexService service_app::maintenance_tests::access::live_access -- --exact --ignored --nocapture
 ```
 
 `tests/windows-index-installer.ps1` compiles the Inno hooks and runs an isolated setup with a log in place of the elevated helper. To verify real drives, use an elevated shell with an NTFS temporary directory and set `VELOFILES_REFS_TEST_DIR` to an existing writable ReFS directory. This test only uses disposable data and isolated pipes.
 
 ```powershell
-cargo-fast test --release --locked --offline --manifest-path ext/quick-search/Cargo.toml --features service-tests --bin VeloFilesIndexService service_app::maintenance_tests::sessions::live_modes -- --exact --ignored --nocapture
+cargo test --release --locked --offline --manifest-path ext/quick-search/Cargo.toml --features service-tests --bin VeloFilesIndexService service_app::maintenance_tests::sessions::live_modes -- --exact --ignored --nocapture
 ```
 
 ### Index service releases
@@ -67,7 +67,7 @@ The client, service and installer read [service-release.txt](../ext/quick-search
 
 After verifying the pipe handshake, setup records the release in `VeloFilesIndexService.release` next to the installed service. This protects a stopped service from downgrade. Older installations without the file rely on the running service's report. Rollback restores the previous marker.
 
-Setup backs up the old image, keeps the Windows service registration and checks that the replacement is running and reports the expected version and build over the pipe. Index construction can finish later. On failure, setup attempts to restore the old image and running state. Run `cargo-fast test --manifest-path ext/quick-search/Cargo.toml` and `nsh test tests/indexService.test.tsx` to exercise these paths with temporary files and simulated services.
+Setup backs up the old image, keeps the Windows service registration and checks that the replacement is running and reports the expected version and build over the pipe. Index construction can finish later. On failure, setup attempts to restore the old image and running state. Run `cargo test --manifest-path ext/quick-search/Cargo.toml --features service-tests` and `nsh test tests/indexService.test.tsx` to exercise these paths with temporary files and simulated services.
 
 ### Index diagnostics
 
@@ -106,7 +106,7 @@ On wake from standby or initial elevated in-process startup, the indexer tries t
 For elevated acceptance, set `VELOFILES_REFS_TEST_DIR` to a writable existing ReFS directory with the system temporary directory on NTFS. This test uses isolated samples, snapshots and a local pipe to verify offline changes, subtree moves, corruption recovery, forced rebuilding and parallel reload without installing a service.
 
 ```powershell
-cargo-fast test --release --locked --offline --manifest-path ext/quick-search/Cargo.toml --features service-tests --bin VeloFilesIndexService service_app::maintenance_tests::search_snapshots::live_search_snapshots -- --exact --ignored --nocapture
+cargo test --release --locked --offline --manifest-path ext/quick-search/Cargo.toml --features service-tests --bin VeloFilesIndexService service_app::maintenance_tests::search_snapshots::live_search_snapshots -- --exact --ignored --nocapture
 ```
 
 ## Folder sizes and the search index
@@ -135,29 +135,29 @@ Foreground panes check tracked volumes every three seconds. A file change invali
 
 To verify the indexed path, use the service built from this branch or an elevated in-process index. On NTFS, create two sibling trees and wait for their totals. Edit a deeply nested file and check the total and size sort order. Move a subtree between siblings and check both totals. Toggle automatic sizing and verify manual recalculation. Repeat with a legacy search opt-out profile to exercise size-only mode.
 
-For a live comparison, use an elevated terminal with a local NTFS temp directory and run `cargo-fast test --locked --manifest-path ext/quick-search/Cargo.toml --lib mft::tests::live_ntfs_layout_matches_fixture -- --exact --ignored --nocapture`. The test creates 16,384 temporary files and times the background read, first permission-checked lookup, serial enumeration and snapshot release separately. Use `benchmark_first_directory_lookup` instead for synthetic layouts without elevation.
+For a live comparison, use an elevated terminal with a local NTFS temp directory and run `cargo test --locked --manifest-path ext/quick-search/Cargo.toml --lib mft::tests::live_ntfs_layout_matches_fixture -- --exact --ignored --nocapture`. The test creates 16,384 temporary files and times the background read, first permission-checked lookup, serial enumeration and snapshot release separately. Use `benchmark_first_directory_lookup` instead for synthetic layouts without elevation.
 
-Run `cargo-fast test --locked --offline --manifest-path ext/quick-search/Cargo.toml --lib mft::snapshot::tests::live_snapshot_replays_offline_changes -- --exact --ignored --nocapture` in the same elevated environment to verify persistence. The test drops the table between reads and uses an isolated temporary snapshot. It compares the cold and restored totals, edits a nested file, moves its parent and checks the updated totals on both sides and the unaffected sibling.
+Run `cargo test --locked --offline --manifest-path ext/quick-search/Cargo.toml --lib mft::snapshot::tests::live_snapshot_replays_offline_changes -- --exact --ignored --nocapture` in the same elevated environment to verify persistence. The test drops the table between reads and uses an isolated temporary snapshot. It compares the cold and restored totals, edits a nested file, moves its parent and checks the updated totals on both sides and the unaffected sibling.
 
-Use `cargo-fast test --locked --offline --manifest-path ext/quick-search/Cargo.toml --features service-tests --bin VeloFilesIndexService service_app::maintenance_tests::live_maintenance -- --exact --ignored --nocapture` for the isolated service test in an elevated terminal. It scans up to two local NTFS volumes and exercises the service request handler over private local pipes. Temporary files, snapshots and the test endpoint are independent of the installed service. The memory estimate counts directory map capacity, branch payloads and child buffers. It excludes allocator overhead and the separate search index.
+Use `cargo test --locked --offline --manifest-path ext/quick-search/Cargo.toml --features service-tests --bin VeloFilesIndexService service_app::maintenance_tests::live_maintenance -- --exact --ignored --nocapture` for the isolated service test in an elevated terminal. It scans up to two local NTFS volumes and exercises the service request handler over private local pipes. Temporary files, snapshots and the test endpoint are independent of the installed service. The memory estimate counts directory map capacity, branch payloads and child buffers. It excludes allocator overhead and the separate search index.
 
 For ReFS, use an elevated terminal. Replace the example paths with a local ReFS volume and an existing writable directory on it. The first test probes volume capabilities. The second uses private pipes and snapshots to verify the combined scan, edits, moves, bulk creation and deletion, and offline replay. Neither installs a service.
 
 ```powershell
 $env:VELOFILES_REFS_TEST_ROOT = 'F:\'
 $env:VELOFILES_REFS_TEST_DIR = 'F:\scratch'
-cargo-fast test --locked --offline --manifest-path ext/quick-search/Cargo.toml --lib mft::refs_probe::probe -- --exact --ignored --nocapture
-cargo-fast test --locked --offline --manifest-path ext/quick-search/Cargo.toml --features service-tests --bin VeloFilesIndexService service_app::maintenance_tests::live_refs_maintenance -- --exact --ignored --nocapture
+cargo test --locked --offline --manifest-path ext/quick-search/Cargo.toml --lib mft::refs_probe::probe -- --exact --ignored --nocapture
+cargo test --locked --offline --manifest-path ext/quick-search/Cargo.toml --features service-tests --bin VeloFilesIndexService service_app::maintenance_tests::live_refs_maintenance -- --exact --ignored --nocapture
 ```
 
 ### Large directory verification
 
-Use an elevated terminal and set the ReFS repository root and NTFS dependency directory. The repository root must contain `huacnlee-cargo\home\targets\shared-deps`. Pause builds during the comparison. The test uses private pipes and temporary snapshots, measuring the parent separately from up to 256 children. It compares every first-pass hit with an independent walk. Lookup times include ID resolution and pipe round trips and exclude UI rendering. `layout_payload` estimates directory table memory. `read_transfer_bytes` measures process reads including pipe traffic and cannot measure physical disk traffic. The app exposes the latest indexed request counts and timings through `folderSizeDiagnostics()` without storing paths.
+Use an elevated terminal and set the ReFS repository root (`VELOFILES_TEST_REPOS`) and NTFS dependency directory (`VELOFILES_TEST_NPM`). Optionally set `VELOFILES_TEST_EXTRA_SUBDIR` to a nested subdirectory under `VELOFILES_TEST_REPOS` for an additional measurement. Pause builds during the comparison. The test uses private pipes and temporary snapshots, measuring the parent separately from up to 256 children. It compares every first-pass hit with an independent walk. Lookup times include ID resolution and pipe round trips and exclude UI rendering. `layout_payload` estimates directory table memory. `read_transfer_bytes` measures process reads including pipe traffic and cannot measure physical disk traffic. The app exposes the latest indexed request counts and timings through `folderSizeDiagnostics()` without storing paths.
 
 ```powershell
 $env:VELOFILES_TEST_REPOS = 'F:\repos'
 $env:VELOFILES_TEST_NPM = Join-Path $env:APPDATA 'npm\node_modules'
-cargo-fast test --locked --offline --manifest-path ext/quick-search/Cargo.toml --features service-tests --bin VeloFilesIndexService service_app::maintenance_tests::workloads::live_development_trees -- --exact --ignored --nocapture
+cargo test --locked --offline --manifest-path ext/quick-search/Cargo.toml --features service-tests --bin VeloFilesIndexService service_app::maintenance_tests::workloads::live_development_trees -- --exact --ignored --nocapture
 ```
 
 ## Testing
@@ -169,7 +169,7 @@ cargo test --manifest-path ext/explorer-fs/Cargo.toml
 cargo test --manifest-path ext/file-preview/Cargo.toml
 cargo test --locked --manifest-path ext/plugin-host/Cargo.toml -- --test-threads=1
 cargo test --manifest-path ext/os-shell/Cargo.toml
-cargo-fast test --manifest-path ext/quick-search/Cargo.toml
+cargo test --manifest-path ext/quick-search/Cargo.toml --features service-tests
 
 # TSX unit tests (one suite per invocation)
 nsh test src/archivePath.test.tsx
@@ -183,6 +183,10 @@ nsh test App.test.tsx
 nsh test tests/fileOps.test.tsx
 nsh test tests/archivesAndPreview.test.tsx
 nsh test tests/viewsAndTabs.test.tsx
+nsh test tests/indexService.test.tsx
+
+# Windows Inno Setup index service hook test
+pwsh -File tests/windows-index-installer.ps1
 nsh test tests/settingsAndLauncher.test.tsx
 ./tests/check.ps1
 ./tests/core-only.ps1

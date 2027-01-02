@@ -176,12 +176,18 @@ export function QuickLauncherPanel(props: { standalone?: boolean }) {
 
   const statusLine = () => {
     const st = indexStatus();
+    if (st.state === "error") {
+      return t("settings.launcher.summaryError");
+    }
     if (st.state === "indexing") {
       return st.serviceConnected
         ? t("launcher.statusServiceIndexing")
         : t("launcher.statusIndexing");
     }
     if (st.mode === "service" || st.mode === "ntfs-mft") {
+      if (!st.indexedVolumes.length && st.resyncingVolumes?.length) {
+        return t("settings.launcher.summaryResyncing");
+      }
       const prefix =
         st.mode === "service" ? t("launcher.statusService") : t("launcher.statusMft");
       const vols = st.indexedVolumes.map((v) => v.replace(/\\$/, "")).join(" ");

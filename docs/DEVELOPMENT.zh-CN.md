@@ -43,7 +43,7 @@ nsh run
 | 关 | 关 | 释放当前客户端的索引需求，最后一个客户端释放后进入待机 |
 | 开 | 关 | 搜索名称索引及实时变更 |
 | 关 | 开 | 只打开可用的卷日志，按需创建目录合计，不建立名称表或应用列表 |
-| 开 | 开 | 共用卷状态，ReFS 首次冷建可合并遍历 |
+| 开 | 开 | 共用卷状态；冷启动搜索独立建立名称索引，文件夹大小按需恢复或另行并行遍历 |
 
 命名管道按客户端进程合并需求，约每 6 秒更新，超过 20 秒无心跳后过期。服务不可用时，管理员进程可使用本地卷接口，普通进程回退到用户目录搜索和递归统计。旧版服务不支持仅统计模式时，不为其唤醒全盘搜索。
 
@@ -52,13 +52,13 @@ nsh run
 服务进入错误状态后，在仍有需求时每 30 秒最多重试一次。单个 NTFS 或 ReFS 卷扫描失败时独立重试，间隔从 2 秒逐步延长至 60 秒。恢复线程在共享写锁外回放最后一段日志。若发布期间又收到 ReFS 变更通知，后台会从上次游标继续追平。恢复完成后自动刷新当前搜索。重新连接期间客户端会保留可用的本地索引，等服务就绪再切换。沿用会话测试的 ReFS 临时目录设置，以管理员身份运行以下隔离测试，验证临时样本的访问权限、重新连接与失败恢复。
 
 ```powershell
-cargo-fast test --release --locked --offline --manifest-path ext/quick-search/Cargo.toml --features service-tests --bin VeloFilesIndexService service_app::maintenance_tests::access::live_access -- --exact --ignored --nocapture
+cargo test --release --locked --offline --manifest-path ext/quick-search/Cargo.toml --features service-tests --bin VeloFilesIndexService service_app::maintenance_tests::access::live_access -- --exact --ignored --nocapture
 ```
 
 `tests/windows-index-installer.ps1` 用 ISCC 编译钩子，并在隔离副本中用日志代替提权助手，验证安装、覆盖升级和卸载。真实卷验收需要管理员权限、NTFS 临时目录以及指向现有可写 ReFS 目录的 `VELOFILES_REFS_TEST_DIR`。测试使用临时文件和独立管道，不安装系统服务。
 
 ```powershell
-cargo-fast test --release --locked --offline --manifest-path ext/quick-search/Cargo.toml --features service-tests --bin VeloFilesIndexService service_app::maintenance_tests::sessions::live_modes -- --exact --ignored --nocapture
+cargo test --release --locked --offline --manifest-path ext/quick-search/Cargo.toml --features service-tests --bin VeloFilesIndexService service_app::maintenance_tests::sessions::live_modes -- --exact --ignored --nocapture
 ```
 
 ### 索引服务版本和升级
@@ -67,7 +67,7 @@ cargo-fast test --release --locked --offline --manifest-path ext/quick-search/Ca
 
 安装助手核对管道握手后，将发布标识写入已安装服务旁的 `VeloFilesIndexService.release`，服务停止时也可据此阻止降级。没有该文件的旧安装依赖运行中的服务报告版本。回滚会恢复原标识。
 
-升级会先备份旧文件，保留 Windows 服务注册，并检查新进程是否运行且通过命名管道报告了预期版本和构建序号。索引构建可以稍后完成。升级失败时会尝试恢复原文件和运行状态。运行 `cargo-fast test --manifest-path ext/quick-search/Cargo.toml` 和 `nsh test tests/indexService.test.tsx` 可使用临时文件和模拟服务验证这些流程，无需安装系统服务。
+升级会先备份旧文件，保留 Windows 服务注册，并检查新进程是否运行且通过命名管道报告了预期版本和构建序号。索引构建可以稍后完成。升级失败时会尝试恢复原文件和运行状态。运行 `cargo test --manifest-path ext/quick-search/Cargo.toml --features service-tests` 和 `nsh test tests/indexService.test.tsx` 可使用临时文件和模拟服务验证这些流程，无需安装系统服务。
 
 ### 索引诊断
 
@@ -106,7 +106,7 @@ nsh check
 在管理员终端中，将 `VELOFILES_REFS_TEST_DIR` 指向现有的可写 ReFS 目录，确保系统临时目录位于 NTFS。以下用例使用隔离的临时文件、快照和本地管道，核对离线增删、目录移动、损坏回退、手动重建和双卷恢复，不安装服务。
 
 ```powershell
-cargo-fast test --release --locked --offline --manifest-path ext/quick-search/Cargo.toml --features service-tests --bin VeloFilesIndexService service_app::maintenance_tests::search_snapshots::live_search_snapshots -- --exact --ignored --nocapture
+cargo test --release --locked --offline --manifest-path ext/quick-search/Cargo.toml --features service-tests --bin VeloFilesIndexService service_app::maintenance_tests::search_snapshots::live_search_snapshots -- --exact --ignored --nocapture
 ```
 
 ## 文件夹大小与搜索索引
@@ -124,29 +124,29 @@ cargo-fast test --release --locked --offline --manifest-path ext/quick-search/Ca
 - 文件变更使所在目录和祖先失效，目录移动还会清除新旧子树。日志中断、索引重建或变更记录超出容量时清除受影响卷的缓存。旧服务不支持新请求、没有可用日志或路径不在索引范围时沿用常规扫描。
 - 验证时，可在有索引服务的 NTFS 卷创建两棵子树，打开父目录等待结果，修改深层文件后检查总大小和按大小排序，再移动子树并检查两侧。切换自动统计并验证手动重算，再用旧版关闭过搜索的配置验证独立统计。验证新协议需要运行本分支构建的服务，或使用管理员进程内索引。
 
-在本机 NTFS 临时目录中验证真实布局时，使用管理员终端执行 `cargo-fast test --locked --manifest-path ext/quick-search/Cargo.toml --lib mft::tests::live_ntfs_layout_matches_fixture -- --exact --ignored --nocapture`。测试创建 16,384 个临时文件，分别计时后台读取、含权限检查的首次查询、串行枚举和快照释放。普通权限可将用例名换成 `benchmark_first_directory_lookup` 验证模拟布局。
+在本机 NTFS 临时目录中验证真实布局时，使用管理员终端执行 `cargo test --locked --manifest-path ext/quick-search/Cargo.toml --lib mft::tests::live_ntfs_layout_matches_fixture -- --exact --ignored --nocapture`。测试创建 16,384 个临时文件，分别计时后台读取、含权限检查的首次查询、串行枚举和快照释放。普通权限可将用例名换成 `benchmark_first_directory_lookup` 验证模拟布局。
 
-在相同管理员环境执行 `cargo-fast test --locked --offline --manifest-path ext/quick-search/Cargo.toml --lib mft::snapshot::tests::live_snapshot_replays_offline_changes -- --exact --ignored --nocapture` 可验证持久化。测试使用隔离的临时快照，每次查询后释放内存表，对比首次建表和恢复后的结果，再修改深层文件、跨目录移动其父目录，检查移动两端和未变分支的合计。
+在相同管理员环境执行 `cargo test --locked --offline --manifest-path ext/quick-search/Cargo.toml --lib mft::snapshot::tests::live_snapshot_replays_offline_changes -- --exact --ignored --nocapture` 可验证持久化。测试使用隔离的临时快照，每次查询后释放内存表，对比首次建表和恢复后的结果，再修改深层文件、跨目录移动其父目录，检查移动两端和未变分支的合计。
 
-在管理员终端运行 `cargo-fast test --locked --offline --manifest-path ext/quick-search/Cargo.toml --features service-tests --bin VeloFilesIndexService service_app::maintenance_tests::live_maintenance -- --exact --ignored --nocapture` 可验收服务。测试读取最多两个本机 NTFS 卷的索引，在独立本地管道上调用服务请求处理代码，使用临时样本和隔离快照，不安装或替换系统服务。内存估算统计目录哈希表容量、分支结构和子目录数组，不包含分配器开销和搜索索引。
+在管理员终端运行 `cargo test --locked --offline --manifest-path ext/quick-search/Cargo.toml --features service-tests --bin VeloFilesIndexService service_app::maintenance_tests::live_maintenance -- --exact --ignored --nocapture` 可验收服务。测试读取最多两个本机 NTFS 卷的索引，在独立本地管道上调用服务请求处理代码，使用临时样本和隔离快照，不安装或替换系统服务。内存估算统计目录哈希表容量、分支结构和子目录数组，不包含分配器开销和搜索索引。
 
 在管理员终端验证 ReFS 时，将示例盘符和临时目录改为本机 ReFS 卷及该卷上已存在的可写目录。第一条测试探测卷接口，第二条测试使用独立管道和快照，验证首次合并遍历、修改、移动、批量增删和离线变更回放。两条测试均不安装服务。
 
 ```powershell
 $env:VELOFILES_REFS_TEST_ROOT = 'F:\'
 $env:VELOFILES_REFS_TEST_DIR = 'F:\scratch'
-cargo-fast test --locked --offline --manifest-path ext/quick-search/Cargo.toml --lib mft::refs_probe::probe -- --exact --ignored --nocapture
-cargo-fast test --locked --offline --manifest-path ext/quick-search/Cargo.toml --features service-tests --bin VeloFilesIndexService service_app::maintenance_tests::live_refs_maintenance -- --exact --ignored --nocapture
+cargo test --locked --offline --manifest-path ext/quick-search/Cargo.toml --lib mft::refs_probe::probe -- --exact --ignored --nocapture
+cargo test --locked --offline --manifest-path ext/quick-search/Cargo.toml --features service-tests --bin VeloFilesIndexService service_app::maintenance_tests::live_refs_maintenance -- --exact --ignored --nocapture
 ```
 
 ### 大目录验收
 
-在管理员终端设置真实 ReFS 仓库目录和 NTFS 依赖目录。仓库目录下需有 `huacnlee-cargo\home\targets\shared-deps`。暂停构建，避免两次读取之间文件发生变化。测试使用独立服务管道和临时快照，分别查询父目录和至多 256 个子目录，首轮用独立遍历核对所有命中的字节数及文件数。耗时包含编号解析和管道往返，不含界面渲染。`layout_payload` 估算目录表内存，`read_transfer_bytes` 是进程读取传输量，包含管道读，不能当成物理磁盘读取量。应用内的 `folderSizeDiagnostics()` 返回最近一次索引查询的计数和耗时，不保存路径。
+在管理员终端设置真实 ReFS 仓库目录（`VELOFILES_TEST_REPOS`）和 NTFS 依赖目录（`VELOFILES_TEST_NPM`），可按需设置 `VELOFILES_TEST_EXTRA_SUBDIR` 指定 `VELOFILES_TEST_REPOS` 下的附加子目录。暂停构建，避免两次读取之间文件发生变化。测试使用独立服务管道和临时快照，分别查询父目录和至多 256 个子目录，首轮用独立遍历核对所有命中的字节数及文件数。耗时包含编号解析和管道往返，不含界面渲染。`layout_payload` 估算目录表内存，`read_transfer_bytes` 是进程读取传输量，包含管道读，不能当成物理磁盘读取量。应用内的 `folderSizeDiagnostics()` 返回最近一次索引查询的计数和耗时，不保存路径。
 
 ```powershell
 $env:VELOFILES_TEST_REPOS = 'F:\repos'
 $env:VELOFILES_TEST_NPM = Join-Path $env:APPDATA 'npm\node_modules'
-cargo-fast test --locked --offline --manifest-path ext/quick-search/Cargo.toml --features service-tests --bin VeloFilesIndexService service_app::maintenance_tests::workloads::live_development_trees -- --exact --ignored --nocapture
+cargo test --locked --offline --manifest-path ext/quick-search/Cargo.toml --features service-tests --bin VeloFilesIndexService service_app::maintenance_tests::workloads::live_development_trees -- --exact --ignored --nocapture
 ```
 
 ## 运行测试
@@ -158,7 +158,7 @@ cargo test --manifest-path ext/explorer-fs/Cargo.toml
 cargo test --manifest-path ext/file-preview/Cargo.toml
 cargo test --locked --manifest-path ext/plugin-host/Cargo.toml -- --test-threads=1
 cargo test --manifest-path ext/os-shell/Cargo.toml
-cargo-fast test --manifest-path ext/quick-search/Cargo.toml
+cargo test --manifest-path ext/quick-search/Cargo.toml --features service-tests
 
 # TSX 单元测试（每次运行单个测试文件）
 nsh test src/archivePath.test.tsx
@@ -173,6 +173,10 @@ nsh test tests/fileOps.test.tsx
 nsh test tests/archivesAndPreview.test.tsx
 nsh test tests/viewsAndTabs.test.tsx
 nsh test tests/settingsAndLauncher.test.tsx
+nsh test tests/indexService.test.tsx
+
+# Windows Inno Setup 索引服务安装钩子测试
+pwsh -File tests/windows-index-installer.ps1
 ./tests/check.ps1
 ./tests/core-only.ps1
 nsh test tests/p1Productivity.test.tsx
