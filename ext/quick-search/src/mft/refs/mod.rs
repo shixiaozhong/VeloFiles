@@ -13,7 +13,9 @@ use std::time::{Duration, Instant};
 use windows::{handle, root_handle};
 
 mod journal;
+mod search;
 mod storage;
+pub(crate) use search::catch_up_names;
 #[cfg(test)]
 mod tests;
 pub(crate) use journal::poll;
@@ -23,7 +25,7 @@ type Node = Directory<Id>;
 type Layout = Table<Id, u64>;
 type Point = (u64, u64, i64);
 
-fn info(file: &File) -> Option<(u64, Id)> {
+pub(crate) fn info(file: &File) -> Option<(u64, Id)> {
     let mut id = FILE_ID_INFO::default();
     unsafe {
         GetFileInformationByHandleEx(

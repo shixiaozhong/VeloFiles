@@ -56,6 +56,20 @@ nsh check
 - Copies preserve symbolic links and Windows directory junctions, including broken links, without copying their targets. Relative links resolve from their new location. If a link cannot be created, choose Skip or Cancel. A new folder copy can skip just that link. Moves and overwrites skip the whole affected item to protect the source and the previous destination.
 - To schedule a job, specify its `priority` and await `task.ready` before opening the native job. Stop if it resolves to `false` or the handle has been disposed. The limit counts jobs and excludes internal worker threads and the shared search index service. Windows disk scanning, deduplication scans and folder-size workers also request background thread mode.
 
+## Full-volume search snapshots
+
+On wake from standby or initial elevated in-process startup, the indexer tries to restore each NTFS and ReFS volume. An explicit rebuild skips the read. User-folder scans and other file systems retain their previous behavior. Search and automatic folder sizes remain independent settings.
+
+- Each running account stores snapshots under `%LOCALAPPDATA%\VeloFiles\SearchIndex`, separate from `FolderSizes`. Files are keyed by file system and 64-bit volume serial. They contain names, parent and entry IDs, directory flags and recovery metadata. Each 2 MiB block uses account-scoped DPAPI and identifies its generation, journal, cursor and record position. A flushed temporary file atomically replaces the old snapshot. Volumes exceeding 12 million records or 512 MiB still support scanning.
+- Cold builds keep the pre-enumeration USN cursor. Restore verifies the volume and journal range, then replays NTFS file IDs or opens affected ReFS parents by full 128-bit ID, reconciles their entries and regenerates path keys for moved or recreated subtrees. A final journal drain follows the parallel volume loads before publication. Gaps, ambiguous hard links, invalid snapshots and failed replay trigger a fresh scan of the affected volume. A restore applying at least 4,096 changes or advancing the journal cursor by at least 8 MiB attempts to refresh the checkpoint.
+- File-number order allows six-byte IDs with implicit array positions. Bulk loading shares matching names through a bounded temporary table released before publication. The test estimates core storage for file records, base IDs and name bytes only. Directory maps, pinyin, overlays, allocator overhead and other process memory are excluded.
+
+For elevated acceptance, set `VELOFILES_REFS_TEST_DIR` to a writable existing ReFS directory with the system temporary directory on NTFS. This test uses isolated samples, snapshots and a local pipe to verify offline changes, subtree moves, corruption recovery, forced rebuilding and parallel reload without installing a service.
+
+```powershell
+cargo-fast test --release --locked --offline --manifest-path ext/quick-search/Cargo.toml --features service-tests --bin VeloFilesIndexService service_app::maintenance_tests::search_snapshots::live_search_snapshots -- --exact --ignored --nocapture
+```
+
 ## Folder sizes and the search index
 
 Global search and automatic folder sizes have independent switches. Enabling search alone does not collect sizes. Turning off automatic calculation cancels only the pane's automatic job. A manual calculation always rescans.

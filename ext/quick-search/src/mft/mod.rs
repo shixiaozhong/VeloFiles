@@ -68,11 +68,11 @@ mod refs_probe;
 #[cfg(any(windows, test))]
 mod layout;
 #[cfg(windows)]
-mod snapshot;
+pub(crate) mod snapshot;
 #[cfg(test)]
 mod tests;
 #[cfg(windows)]
-mod windows;
+pub(crate) mod windows;
 
 pub const MAX_REQUEST: usize = 256;
 const MAX_DIRS: usize = 1_000_000;

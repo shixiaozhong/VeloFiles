@@ -389,6 +389,7 @@ pub fn scan_ntfs_volume(drive_root: &str) -> Result<VolumeIndex, String> {
     {
         use std::mem::size_of;
         use std::os::windows::ffi::OsStrExt;
+        use windows::Win32::Foundation::ERROR_HANDLE_EOF;
         use windows::Win32::Foundation::{CloseHandle, GENERIC_READ};
         use windows::Win32::Storage::FileSystem::{
             CreateFileW, FILE_ATTRIBUTE_DIRECTORY, FILE_FLAGS_AND_ATTRIBUTES, FILE_SHARE_DELETE,
@@ -432,7 +433,7 @@ pub fn scan_ntfs_volume(drive_root: &str) -> Result<VolumeIndex, String> {
         let mut vol = VolumeIndex::new(format!("{letter}:\\"));
         vol.dirs.reserve(32_768);
         vol.entries.reserve(262_144);
-        vol.frn_sorted.reserve(262_144);
+        vol.dense.reserve(262_144);
         vol.name_arena.reserve(6 * 1024 * 1024);
 
         if has_journal {
@@ -443,13 +444,11 @@ pub fn scan_ntfs_volume(drive_root: &str) -> Result<VolumeIndex, String> {
         let mut med = MFT_ENUM_DATA_V0 {
             StartFileReferenceNumber: 0,
             LowUsn: 0,
-            HighUsn: if has_journal {
-                journal.NextUsn
-            } else {
-                i64::MAX
-            },
+            // Include records modified after the checkpoint as well.
+            HighUsn: i64::MAX,
         };
 
+        let mut complete = false;
         // 64 KB buffer backed by u64 slice to guarantee 8-byte alignment for USN_RECORD_V2.
         let mut buf_u64 = vec![0u64; 8192];
         let buf_byte_len = (buf_u64.len() * size_of::<u64>()) as u32;
@@ -468,7 +467,14 @@ pub fn scan_ntfs_volume(drive_root: &str) -> Result<VolumeIndex, String> {
                     None,
                 )
             };
-            if ok.is_err() || returned <= 8 {
+            if let Err(error) = ok {
+                complete = error.code() == ERROR_HANDLE_EOF.to_hresult();
+                break;
+            }
+            if returned <= 8
+                || returned > buf_byte_len
+                || buf_u64[0] <= med.StartFileReferenceNumber
+            {
                 break;
             }
 
@@ -482,13 +488,23 @@ pub fn scan_ntfs_volume(drive_root: &str) -> Result<VolumeIndex, String> {
             while offset + size_of::<USN_RECORD_V2>() <= total {
                 let rec = unsafe { &*(base_ptr.add(offset) as *const USN_RECORD_V2) };
                 let rec_len = rec.RecordLength as usize;
-                if rec_len == 0 || offset + rec_len > total {
+                if rec.MajorVersion != 2
+                    || rec_len < size_of::<USN_RECORD_V2>()
+                    || !rec_len.is_multiple_of(8)
+                    || offset + rec_len > total
+                {
                     break;
                 }
 
                 let name_off = offset + rec.FileNameOffset as usize;
                 let name_bytes = rec.FileNameLength as usize;
-                if name_bytes > 0 && name_off + name_bytes <= offset + rec_len {
+                if !name_off.is_multiple_of(2)
+                    || !name_bytes.is_multiple_of(2)
+                    || name_off + name_bytes > offset + rec_len
+                {
+                    break;
+                }
+                if name_bytes > 0 {
                     let utf16_len = name_bytes / 2;
                     let name_slice = unsafe {
                         std::slice::from_raw_parts(base_ptr.add(name_off) as *const u16, utf16_len)
@@ -509,12 +525,18 @@ pub fn scan_ntfs_volume(drive_root: &str) -> Result<VolumeIndex, String> {
 
                 offset += rec_len;
             }
+            if offset != total {
+                break;
+            }
         }
 
         unsafe {
             let _ = CloseHandle(handle);
         }
 
+        if !complete {
+            return Err(format!("Incomplete MFT enumeration for {drive_root}"));
+        }
         vol.finalize_scan();
         Ok(vol)
     }
@@ -570,6 +592,7 @@ pub(crate) fn replay_layout_changes(
     cursor.journal_id = journal;
     cursor.next_usn = from;
     let mut replay = LayoutReplay {
+        names: false,
         until,
         active,
         dirty: Default::default(),
@@ -579,9 +602,29 @@ pub(crate) fn replay_layout_changes(
 }
 
 struct LayoutReplay<'a> {
+    names: bool,
     until: i64,
     active: &'a dyn Fn() -> bool,
     dirty: std::collections::HashSet<u64>,
+}
+
+#[cfg(windows)]
+pub(crate) fn catch_up_names(
+    vol: &mut VolumeIndex,
+    until: i64,
+    active: &dyn Fn() -> bool,
+) -> Option<usize> {
+    if vol.next_usn == until {
+        return Some(0);
+    }
+    let mut request = LayoutReplay {
+        until,
+        active,
+        dirty: Default::default(),
+        names: true,
+    };
+    let applied = read_updates(vol, Some(&mut request))?;
+    (vol.next_usn >= until).then_some(applied)
 }
 
 fn read_updates(vol: &mut VolumeIndex, mut replay: Option<&mut LayoutReplay<'_>>) -> Option<usize> {
@@ -652,7 +695,8 @@ fn read_updates(vol: &mut VolumeIndex, mut replay: Option<&mut LayoutReplay<'_>>
             | USN_REASON_HARD_LINK_CHANGE
             | USN_REASON_REPARSE_POINT_CHANGE
             | USN_REASON_SECURITY_CHANGE;
-        let track_sizes = replay.is_some() || vol.size_changes.active();
+        let names = replay.as_ref().is_some_and(|r| r.names);
+        let track_sizes = !names && (replay.is_some() || vol.size_changes.active());
 
         // Drain up to 64 MiB of USN records per catch-up so large software installs or archive
         // extractions after idle never get truncated mid-journal; exits early as soon as caught up.
@@ -667,7 +711,13 @@ fn read_updates(vol: &mut VolumeIndex, mut replay: Option<&mut LayoutReplay<'_>>
                     | USN_REASON_RENAME_NEW_NAME
                     | USN_REASON_RENAME_OLD_NAME
                     | USN_REASON_CLOSE
-                    | if track_sizes { size_mask } else { 0 },
+                    | if track_sizes {
+                        size_mask
+                    } else if names {
+                        USN_REASON_HARD_LINK_CHANGE
+                    } else {
+                        0
+                    },
                 ReturnOnlyOnClose: 0,
                 Timeout: 0,
                 BytesToWaitFor: 0,
@@ -719,7 +769,10 @@ fn read_updates(vol: &mut VolumeIndex, mut replay: Option<&mut LayoutReplay<'_>>
                 let frn = rec.FileReferenceNumber & FRN_MASK;
                 let parent_frn = rec.ParentFileReferenceNumber & FRN_MASK;
                 let reason = rec.Reason;
-                if let Some(r) = replay.as_deref_mut() {
+                if names && reason & USN_REASON_HARD_LINK_CHANGE != 0 {
+                    break;
+                }
+                if let Some(r) = replay.as_deref_mut().filter(|r| !r.names) {
                     if reason & USN_REASON_HARD_LINK_CHANGE != 0 {
                         // Other parents of a changed link cannot be inferred.
                         break;
@@ -773,7 +826,14 @@ fn read_updates(vol: &mut VolumeIndex, mut replay: Option<&mut LayoutReplay<'_>>
                 } else if (reason & (USN_REASON_FILE_CREATE | USN_REASON_RENAME_NEW_NAME)) != 0 {
                     let name_off = offset + rec.FileNameOffset as usize;
                     let name_bytes = rec.FileNameLength as usize;
-                    if name_bytes > 0 && name_off + name_bytes <= offset + rec_len {
+                    if name_bytes == 0
+                        || !name_bytes.is_multiple_of(2)
+                        || !name_off.is_multiple_of(2)
+                        || name_off + name_bytes > offset + rec_len
+                    {
+                        break;
+                    }
+                    if name_bytes > 0 {
                         let utf16_len = name_bytes / 2;
                         let name_slice = unsafe {
                             std::slice::from_raw_parts(
@@ -787,6 +847,11 @@ fn read_updates(vol: &mut VolumeIndex, mut replay: Option<&mut LayoutReplay<'_>>
                             && !(parent_frn == NTFS_ROOT_FRN && name.starts_with('$'))
                         {
                             vol.upsert(frn, parent_frn, name, is_dir);
+                            applied += 1;
+                        } else if !name.is_empty() {
+                            // A rename into the excluded root namespace
+                            // must also retire the previous visible name.
+                            vol.remove(frn);
                             applied += 1;
                         }
                     }
@@ -814,5 +879,23 @@ fn read_updates(vol: &mut VolumeIndex, mut replay: Option<&mut LayoutReplay<'_>>
     {
         let _ = vol;
         None
+    }
+}
+
+/// Both service and in-process indexes use the same publication boundary.
+pub fn load_volumes(
+    drives: &[FixedDrive],
+    sizes: bool,
+    force: bool,
+    active: &(dyn Fn() -> bool + Sync),
+) -> Vec<Result<VolumeIndex, String>> {
+    #[cfg(windows)]
+    {
+        crate::search_snapshot::load_volumes(drives, sizes, force, active)
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = (force, active);
+        drives.iter().map(|d| scan_with_sizes(d, sizes)).collect()
     }
 }

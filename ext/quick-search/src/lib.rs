@@ -16,6 +16,8 @@ mod matcher;
 mod mft;
 mod ntfs;
 mod pinyin_util;
+#[cfg(windows)]
+mod search_snapshot;
 mod service_ipc;
 mod size_changes;
 mod types;
@@ -42,6 +44,7 @@ pub mod svc_runtime {
     };
     #[cfg(windows)]
     pub use crate::mft::{query as layout_query, serve as serve_layout};
+    pub use crate::ntfs::load_volumes;
     pub use crate::ntfs::scan_with_sizes;
     pub use crate::ntfs::{
         FixedDrive, list_fixed_drives, poll_usn_updates, scan_fixed_volume, watch_non_ntfs_volume,

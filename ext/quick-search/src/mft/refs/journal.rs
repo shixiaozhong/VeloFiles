@@ -7,6 +7,7 @@ use ::windows::Win32::System::{IO::DeviceIoControl, Ioctl::*};
 #[derive(Default)]
 struct Changes {
     dirty: HashSet<Id>,
+    names: Option<search::Delta>,
     files: HashSet<Id>,
     // Resolve once per parent and cap work inside the live index lock.
     parents: HashMap<(Id, Option<String>), i64>,
@@ -57,6 +58,40 @@ impl Changes {
                 return None;
             }
             if reason & !USN_REASON_CLOSE == 0 {
+                continue;
+            }
+            if let Some(delta) = &mut self.names {
+                if reason
+                    & (USN_REASON_FILE_CREATE
+                        | USN_REASON_FILE_DELETE
+                        | USN_REASON_RENAME_OLD_NAME
+                        | USN_REASON_RENAME_NEW_NAME
+                        | USN_REASON_REPARSE_POINT_CHANGE
+                        | USN_REASON_HARD_LINK_CHANGE)
+                    == 0
+                {
+                    continue;
+                }
+                if id == [0; 16] || parent == [0; 16] || reason & USN_REASON_HARD_LINK_CHANGE != 0 {
+                    return None;
+                }
+                delta.parents.insert(parent);
+                if attrs & FILE_ATTRIBUTE_DIRECTORY.0 != 0 {
+                    if reason & USN_REASON_FILE_DELETE != 0 {
+                        delta.removed.insert(id);
+                    } else if reason
+                        & (USN_REASON_FILE_CREATE
+                            | USN_REASON_RENAME_NEW_NAME
+                            | USN_REASON_REPARSE_POINT_CHANGE)
+                        != 0
+                    {
+                        delta.removed.remove(&id);
+                        delta.created.insert(id);
+                    }
+                }
+                if delta.parents.len() + delta.created.len() + delta.removed.len() > MAX_DIRTY {
+                    return None;
+                }
                 continue;
             }
             if reason & USN_REASON_HARD_LINK_CHANGE != 0 || parent == [0; 16] || id == [0; 16] {
@@ -114,6 +149,7 @@ fn read(
     mut from: i64,
     until: i64,
     live: bool,
+    names: bool,
     active: &dyn Fn() -> bool,
 ) -> Option<(Changes, i64)> {
     let current = crate::ntfs::journal_info(handle(file))?;
@@ -134,7 +170,10 @@ fn read(
         );
         return None;
     }
-    let mut changes = Changes::default();
+    let mut changes = Changes {
+        names: names.then(Default::default),
+        ..Default::default()
+    };
     if from == until {
         return Some((changes, from));
     }
@@ -198,6 +237,17 @@ fn read(
     None
 }
 
+pub(super) fn names(
+    root: &str,
+    journal: u64,
+    from: i64,
+    until: i64,
+    active: &dyn Fn() -> bool,
+) -> Option<(search::Delta, i64)> {
+    let (changes, next) = read(&volume(root)?, journal, from, until, false, true, active)?;
+    Some((changes.names?, next))
+}
+
 pub(super) fn replay(
     root: &str,
     point: Point,
@@ -205,7 +255,7 @@ pub(super) fn replay(
     active: &dyn Fn() -> bool,
 ) -> Option<HashSet<Id>> {
     Some(
-        read(&volume(root)?, point.1, from, point.2, false, active)?
+        read(&volume(root)?, point.1, from, point.2, false, false, active)?
             .0
             .dirty,
     )
@@ -245,6 +295,7 @@ pub(crate) fn poll(vol: &mut VolumeIndex) -> Option<usize> {
         vol.next_usn,
         j.NextUsn,
         true,
+        false,
         &|| true,
     ) else {
         #[cfg(feature = "service-tests")]
@@ -321,6 +372,30 @@ mod tests {
         r[32] = 0;
         assert!(changes.page(&r, true).is_none());
     }
+    #[test]
+    fn search_delta_tracks_both_parents_and_unnamed_removals() {
+        let mut changes = Changes {
+            names: Some(Default::default()),
+            ..Default::default()
+        };
+        let old = record(USN_REASON_RENAME_OLD_NAME);
+        let mut new = record(USN_REASON_RENAME_NEW_NAME);
+        new[32] = 3;
+        changes.page(&[old, new].concat(), false).unwrap();
+        assert_eq!(changes.names.as_ref().unwrap().parents.len(), 2);
+        assert_eq!(changes.names.as_ref().unwrap().created.len(), 1);
+        let mut gone = record(USN_REASON_FILE_DELETE);
+        gone[72] = 0;
+        changes.page(&gone, false).unwrap();
+        assert_eq!(changes.names.as_ref().unwrap().removed.len(), 1);
+        assert!(changes.dirty.is_empty());
+        assert!(
+            changes
+                .page(&record(USN_REASON_HARD_LINK_CHANGE), false)
+                .is_none()
+        );
+    }
+
     #[test]
     fn v3_keeps_both_parents_and_rejects_gaps_or_ambiguous_links() {
         let old = record(USN_REASON_RENAME_OLD_NAME);

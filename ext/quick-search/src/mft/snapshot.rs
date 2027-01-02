@@ -146,6 +146,9 @@ fn location(serial: u32) -> Option<PathBuf> {
     directory().map(|dir| dir.join(format!("{serial:08x}.bin")))
 }
 pub(super) fn directory() -> Option<PathBuf> {
+    cache_dir("FolderSizes")
+}
+pub(crate) fn cache_dir(component: &str) -> Option<PathBuf> {
     #[cfg(feature = "service-tests")]
     if let Some(dir) = super::fixtures::FIXTURE_DIR.get() {
         return Some(dir.clone());
@@ -155,7 +158,7 @@ pub(super) fn directory() -> Option<PathBuf> {
     let path = unsafe { raw.to_string() }.ok();
     unsafe { CoTaskMemFree(Some(raw.0.cast())) };
     let mut dir = PathBuf::from(path?);
-    for component in ["VeloFiles", "FolderSizes"] {
+    for component in ["VeloFiles", component] {
         dir.push(component);
         if let Err(e) = fs::create_dir(&dir)
             && e.kind() != std::io::ErrorKind::AlreadyExists
@@ -170,7 +173,7 @@ pub(super) fn directory() -> Option<PathBuf> {
     Some(dir)
 }
 
-fn protect(mut data: Vec<u8>, encrypt: bool) -> Option<Vec<u8>> {
+pub(crate) fn protect(mut data: Vec<u8>, encrypt: bool) -> Option<Vec<u8>> {
     let input = CRYPT_INTEGER_BLOB {
         cbData: data.len().try_into().ok()?,
         pbData: data.as_mut_ptr(),
@@ -271,8 +274,16 @@ pub(super) fn checkpoint(
 }
 
 pub(super) fn write_snapshot(path: &Path, data: Vec<u8>, active: &dyn Fn() -> bool) -> Option<()> {
-    static SEQ: AtomicU64 = AtomicU64::new(0);
     let bytes = protect(data, true)?;
+    atomic_write(path, active, |file| file.write_all(&bytes).ok())
+}
+
+pub(crate) fn atomic_write(
+    path: &Path,
+    active: &dyn Fn() -> bool,
+    write: impl FnOnce(&mut File) -> Option<()>,
+) -> Option<()> {
+    static SEQ: AtomicU64 = AtomicU64::new(0);
     if !active() {
         return None;
     }
@@ -282,7 +293,7 @@ pub(super) fn write_snapshot(path: &Path, data: Vec<u8>, active: &dyn Fn() -> bo
         SEQ.fetch_add(1, Ordering::Relaxed)
     ));
     let mut file = File::create_new(&tmp).ok()?;
-    let written = file.write_all(&bytes).and_then(|_| file.sync_all()).is_ok();
+    let written = write(&mut file).is_some() && file.sync_all().is_ok();
     drop(file);
     if written && active() && fs::rename(&tmp, path).is_ok() {
         return Some(());

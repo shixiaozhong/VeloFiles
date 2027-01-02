@@ -450,3 +450,6 @@ mod workloads {
     use super::*;
     include!("workload_tests.rs");
 }
+
+#[path = "search_snapshot_tests.rs"]
+mod search_snapshots;

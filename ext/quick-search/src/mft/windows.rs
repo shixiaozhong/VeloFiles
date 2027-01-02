@@ -16,7 +16,7 @@ use windows::Win32::System::Threading::{
     GetCurrentThread, SetThreadPriority, THREAD_MODE_BACKGROUND_BEGIN,
 };
 
-pub(super) fn handle(file: &File) -> HANDLE {
+pub(crate) fn handle(file: &File) -> HANDLE {
     HANDLE(file.as_raw_handle())
 }
 
@@ -34,7 +34,7 @@ fn directory(file: &File) -> Option<(u32, u64)> {
     ))
 }
 
-pub(super) fn root_handle(root: &str) -> Option<File> {
+pub(crate) fn root_handle(root: &str) -> Option<File> {
     if root.len() != 3 || !root.as_bytes()[0].is_ascii_alphabetic() || !root.ends_with(":\\") {
         return None;
     }

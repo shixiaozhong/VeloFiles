@@ -171,7 +171,7 @@ mod service_app {
                     guard.state == "standby"
                 };
                 if needs_wake {
-                    self.trigger_scan(Vec::new(), folder_sizes);
+                    self.trigger_scan(Vec::new(), folder_sizes, false);
                 }
             }
         }
@@ -207,7 +207,7 @@ mod service_app {
             );
         }
 
-        fn trigger_scan(&self, include_drives: Vec<String>, folder_sizes: bool) {
+        fn trigger_scan(&self, include_drives: Vec<String>, folder_sizes: bool, force: bool) {
             let my_epoch = self.epoch.fetch_add(1, Ordering::AcqRel) + 1;
             self.is_standby.store(false, Ordering::Release);
             self.usn_needs_catchup.store(false, Ordering::Release);
@@ -240,24 +240,15 @@ mod service_app {
                         .filter(|d| !d.is_ntfs)
                         .map(|d| d.root.clone())
                         .collect();
-                    let results: Vec<Result<VolumeIndex, String>> = std::thread::scope(|scope| {
-                        let handles: Vec<_> = drives
-                            .iter()
-                            .map(|drv| {
-                                scope.spawn(move || {
-                                    quick_search::svc_runtime::scan_with_sizes(drv, folder_sizes)
-                                })
-                            })
-                            .collect();
-                        handles
-                            .into_iter()
-                            .map(|h| {
-                                h.join().unwrap_or_else(|_| {
-                                    Err("Volume scan worker panicked".to_owned())
-                                })
-                            })
-                            .collect()
-                    });
+                    let results = quick_search::svc_runtime::load_volumes(
+                        &drives,
+                        folder_sizes,
+                        force,
+                        &|| {
+                            epoch.load(Ordering::Acquire) == my_epoch
+                                && !STOP_FLAG.load(Ordering::Acquire)
+                        },
+                    );
 
                     if epoch.load(Ordering::Acquire) != my_epoch
                         || STOP_FLAG.load(Ordering::Acquire)
@@ -279,6 +270,11 @@ mod service_app {
                         (started.elapsed().as_secs_f64() * 1000.0 * 10.0).round() / 10.0;
                     {
                         let mut guard = corpus.write().unwrap_or_else(|e| e.into_inner());
+                        if epoch.load(Ordering::Acquire) != my_epoch
+                            || STOP_FLAG.load(Ordering::Acquire)
+                        {
+                            return;
+                        }
                         guard.volumes = vols;
                         guard.state = "ready".to_owned();
                         guard.scan_ms = elapsed_ms;
@@ -492,7 +488,7 @@ mod service_app {
                     folder_sizes,
                 } => {
                     self.touch_search_activity();
-                    self.trigger_scan(include_drives, folder_sizes);
+                    self.trigger_scan(include_drives, folder_sizes, true);
                     PipeResponse::Ack {
                         message: "Rebuild triggered".to_owned(),
                     }

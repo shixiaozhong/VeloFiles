@@ -356,7 +356,7 @@ pub fn start_index(include_drives: Vec<String>) -> IndexStatus {
 }
 
 fn start_generation(eng: &'static SearchEngine, include_drives: Vec<String>, retry: Option<u64>) {
-    let (epoch, was_service) = {
+    let (epoch, was_service, force) = {
         let mut guard = eng.inner.write().unwrap_or_else(|e| e.into_inner());
         if let Some(expected) = retry
             && (eng.generation.load(Ordering::Acquire) != expected || !guard.reconnecting)
@@ -369,7 +369,7 @@ fn start_generation(eng: &'static SearchEngine, include_drives: Vec<String>, ret
         guard.state = "indexing".to_owned();
         guard.error = None;
         guard.usn_watching = false;
-        (epoch, prev)
+        (epoch, prev, retry.is_none() && guard.mode == "ntfs-mft")
     };
 
     // One monitor per active generation, including when the service is temporarily offline
@@ -430,24 +430,12 @@ fn start_generation(eng: &'static SearchEngine, include_drives: Vec<String>, ret
                         false,
                     )
                 } else {
-                    let results: Vec<Result<VolumeIndex, String>> = std::thread::scope(|scope| {
-                        let handles: Vec<_> = fixed_drives
-                            .iter()
-                            .map(|drv| {
-                                scope.spawn(move || {
-                                    ntfs::scan_with_sizes(drv, FOLDER_SIZES.load(Ordering::Acquire))
-                                })
-                            })
-                            .collect();
-                        handles
-                            .into_iter()
-                            .map(|h| {
-                                h.join().unwrap_or_else(|_| {
-                                    Err("Volume scan worker thread panicked.".to_owned())
-                                })
-                            })
-                            .collect()
-                    });
+                    let results = ntfs::load_volumes(
+                        &fixed_drives,
+                        FOLDER_SIZES.load(Ordering::Acquire),
+                        force,
+                        &|| generation.load(Ordering::Acquire) == epoch,
+                    );
 
                     let mut vols = Vec::new();
                     let mut errs = Vec::new();
