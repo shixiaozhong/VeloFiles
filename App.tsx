@@ -44,7 +44,6 @@ import { OnboardingModal } from "./src/components/OnboardingModal";
 import { QuickLauncherModal, QuickLauncherPanel } from "./src/components/QuickLauncherModal";
 import { QuickLookModal } from "./src/components/QuickLookModal";
 import { ReleaseNotesView } from "./src/components/ReleaseNotesView";
-import { ServiceUpdateBanner } from "./src/components/ServiceUpdateBanner";
 import { SettingsView } from "./src/components/SettingsView";
 import { ShelfPanel } from "./src/components/ShelfPanel";
 import { Sidebar } from "./src/components/Sidebar";
@@ -77,7 +76,7 @@ import {
   diskTreeTargetFromPath,
   dualPaneEnabled,
   enterSilentBackgroundStartup,
-  floatingLauncher,
+  launcherEnabled,
   focusExplorerWindow,
   goBack,
   goForward,
@@ -103,7 +102,6 @@ import {
   parseVirtualShellNamespaceArg,
   propertiesEntry,
   quickLookEntry,
-  quickSearchEnabled,
   refreshKnownFolderShortcuts,
   registerTabsStore,
   registerWindowActionUi,
@@ -400,7 +398,6 @@ function App(props: { windowId: string; onCloseWindow: () => void }) {
                             </View>
 
                             <ShelfPanel />
-                            <ServiceUpdateBanner />
                           </View>
                         }
                       >
@@ -630,7 +627,7 @@ function Root() {
   // floating popup window without emitting `onOpenChange`.
   let sawVisibleLauncherWin = false;
   effect(() => {
-    const wantOpen = desktopAvailable && quickSearchEnabled() && floatingLauncher() && launcherOpen();
+    const wantOpen = desktopAvailable && launcherEnabled() && launcherOpen();
     if (!wantOpen) {
       sawVisibleLauncherWin = false;
       return;
@@ -658,7 +655,7 @@ function Root() {
       <Window
         id="launcher"
         title={t("app.quickLauncherTitle")}
-        open={desktopAvailable && quickSearchEnabled() && floatingLauncher() && launcherOpen()}
+        open={desktopAvailable && launcherEnabled() && launcherOpen()}
         kind="popup"
         frame="none"
         level="floating"

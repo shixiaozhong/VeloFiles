@@ -64,9 +64,9 @@ export interface SavedPrefs {
   knownFoldersMigrated?: boolean;
   favorites?: FavoriteFolder[];
   quickSearchEnabled?: boolean;
-  globalHotkeyEnabled?: boolean;
+  launcherEnabled?: boolean;
+  globalHotkeyEnabled?: boolean; // Read only for migration.
   globalHotkeyCombo?: GlobalHotkeyCombo;
-  floatingLauncher?: boolean;
   minimizeToTray?: boolean;
   autostartOpenWindow?: boolean;
   singleWindowMode?: boolean;
@@ -146,10 +146,9 @@ export function persistPrefs() {
     quickGridCustomized: state._quickGridCustomized(),
     knownFoldersMigrated: state._knownFoldersMigrated(),
     favorites: state._customFavorites(),
-    quickSearchEnabled: state._quickSearchEnabled(),
-    globalHotkeyEnabled: state._globalHotkeyEnabled(),
+    quickSearchEnabled: state._legacySearchOptOut() ? false : undefined,
+    launcherEnabled: state._launcherEnabled(),
     globalHotkeyCombo: state._globalHotkeyCombo(),
-    floatingLauncher: state._floatingLauncher(),
     minimizeToTray: state._minimizeToTray(),
     autostartOpenWindow: state._autostartOpenWindow(),
     singleWindowMode: state._singleWindowMode(),

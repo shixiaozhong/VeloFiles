@@ -58,8 +58,11 @@ import {
 } from "./tabs";
 import {
   calculateFolderSizes,
+  cancelAutomaticFolderSizes,
   clearFolderSizeCache,
   cleanupFolderSizeJobs,
+  takeSizePage,
+  openSizeDrives,
   folderSizeFor,
   invalidateFolderSizesForPaths,
 } from "./folderSizes";
@@ -806,6 +809,38 @@ test("invalidateFolderSizesForPaths clears mutated subtree and ancestors while k
   }
 });
 
+test("folder sizes fall back without an index and cancelling auto leaves manual scans alone", async () => {
+  const root = FileSystem.createDir(FileSystem.currentDir() + "\\.nsh", "size-mode-" + Date.now());
+  const dir = FileSystem.createDir(root, "sample");
+  const path = dir + "\\example.txt";
+  const channel = "size-mode-test";
+  const waitForSize = async (bytes: number) => {
+    const deadline = Date.now() + 5000;
+    while (folderSizeFor(dir)?.bytes !== bytes && Date.now() < deadline) {
+      await new Promise((resolve) => setTimeout(resolve, 15));
+    }
+    expect(folderSizeFor(dir)?.bytes).toBe(bytes);
+  };
+  try {
+    FileSystem.writeTextFile(path, "abc");
+    const entries = (await FileSystem.listDir(root, true)).entries;
+    calculateFolderSizes(entries, { automatic: true, useIndex: true, channel });
+    cancelAutomaticFolderSizes(channel);
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(folderSizeFor(dir)).toBeNull();
+    calculateFolderSizes(entries, { automatic: true, useIndex: true, channel });
+    await waitForSize(3);
+    FileSystem.writeTextFile(path, "abcde");
+    calculateFolderSizes(entries, { force: true, channel });
+    cancelAutomaticFolderSizes(channel);
+    await waitForSize(5);
+  } finally {
+    cleanupFolderSizeJobs();
+    clearFolderSizeCache();
+    FileSystem.deleteEntries([root]);
+  }
+});
+
 test("dynamically scales and deduplicates DiskTree worker presets across CPU core counts", () => {
   expect(getAvailableDiskTreeWorkerPresets(1)).toEqual(["balanced"]);
   expect(resolveDiskTreeWorkers("balanced", 1)).toBe(1);
@@ -1227,4 +1262,20 @@ test("closed originating window cancels future prompts and routes notices to a l
     unregisterWindowActionUi("main", uiMain);
     unregisterWindowActionUi(winSecond, uiSecond);
   }
+});
+
+test("folder size pages follow a moved viewport without duplicating queued paths", () => {
+  const paths = new Map([["a", 0], ["b", 1], ["c", 2], ["d", 3], ["e", 4]]);
+  expect([...takeSizePage(paths, ["e", "e", "unknown"], 2).keys()]).toEqual(["e", "a"]);
+  expect([...takeSizePage(paths, ["e", "d"], 1).keys()]).toEqual(["d"]);
+  expect([...takeSizePage(paths, [], 256).keys()]).toEqual(["b", "c"]);
+  expect(paths.size).toBe(0);
+});
+
+test("size prewarming includes each open indexed drive once in pane order", () => {
+  const indexed = ["C:", "D:\\", "E:\\", "F:\\"];
+  expect(openSizeDrives(indexed, ["F:\\repos", "c:/work", "f:\\cache", "Z:\\", "\\\\server\\share"]))
+    .toEqual(["f:\\", "c:\\"]);
+  expect(openSizeDrives(indexed, ["home:", "D:\\data"])).toEqual(["d:\\"]);
+  expect(openSizeDrives(indexed, [])).toEqual([]);
 });

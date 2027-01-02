@@ -139,11 +139,11 @@ export const SETTINGS_KEYWORDS = {
   taskLimit:
     "concurrent tasks concurrency limit queue transfer copy background 后台任务 并发上限 任务排队 文件传输 复制",
   folderSizes:
-    "auto-calculate folder size calculate auto details column recursive 自动计算 文件夹 大小",
+    "show folder sizes auto-calculate folder size calculate auto details column recursive 显示文件夹大小 自动计算 文件夹 大小",
   quickAccess: "windows quick access sync pinned favorites 快速访问 同步 收藏夹",
   pinnedMenu: "context menu pinned shell extensions order sort reorder drag more options 右键 菜单 固定 扩展 排序 拖拽",
   shortcuts: "keyboard shortcuts keybindings hotkey custom rebind reset conflict navigation tabs files workspace quick look 快捷键 按键 键位 自定义 修改 冲突 恢复默认 导航 标签页 文件",
-  launcher: "quick launcher search listary ntfs mft refs service hotkey floating popup 快速启动器 搜索 索引 服务 快捷键 悬浮窗",
+  launcher: "quick launcher search listary ntfs mft refs index status service cache maintenance repair 缓存 索引状态 索引维护 修复 global shortcut hotkey floating window popup 快速启动器 搜索 索引 服务 全局快捷键 全局唤起快捷键 独立悬浮窗",
 } as const;
 
 export interface SectionDef {
@@ -246,6 +246,9 @@ export function formatIndexSummary(): string {
       : t("settings.launcher.summaryLocalScanning");
   }
   if (st.mode === "service" || st.mode === "ntfs-mft") {
+    if (!st.indexedVolumes.length && st.resyncingVolumes?.length) {
+      return t("settings.launcher.summaryResyncing");
+    }
     const label =
       st.mode === "service"
         ? t("settings.launcher.summaryService")

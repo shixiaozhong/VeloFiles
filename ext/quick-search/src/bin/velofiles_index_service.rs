@@ -17,6 +17,15 @@ mod setup;
 
 #[cfg(windows)]
 mod service_app {
+    #[cfg(all(test, feature = "service-tests"))]
+    mod maintenance_tests {
+        include!("service/maintenance_tests.rs");
+    }
+
+    mod search_access {
+        include!("service/search_access.rs");
+    }
+
     use std::collections::HashMap;
     use std::fs::{File, OpenOptions};
     use std::io::{BufRead, BufReader, Write};
@@ -29,8 +38,7 @@ mod service_app {
 
     use quick_search::svc_runtime::{
         PIPE_NAME, PipeHit, PipeRequest, PipeResponse, SERVICE_NAME, VolumeIndex,
-        list_fixed_drives, parse_query, poll_usn_updates, scan_fixed_volume, search_volumes_raw,
-        watch_non_ntfs_volume,
+        list_fixed_drives, parse_query, poll_usn_updates, search_volumes_raw, spawn_path_watcher,
     };
     use windows::Win32::Foundation::{
         CloseHandle, ERROR_PIPE_CONNECTED, FALSE, GetLastError, HANDLE, HLOCAL,
@@ -97,7 +105,13 @@ mod service_app {
         }
     }
 
+    include!("service/sessions.rs");
+
     struct SharedService {
+        #[cfg(all(test, feature = "service-tests"))]
+        test_drives: std::sync::OnceLock<Vec<String>>,
+        sessions: std::sync::Mutex<Sessions>,
+        want_sizes: Arc<AtomicBool>,
         corpus: Arc<RwLock<ServiceCorpus>>,
         epoch: Arc<AtomicU64>,
         boot: Instant,
@@ -114,6 +128,10 @@ mod service_app {
     impl SharedService {
         fn new() -> Self {
             Self {
+                #[cfg(all(test, feature = "service-tests"))]
+                test_drives: Default::default(),
+                sessions: Default::default(),
+                want_sizes: Default::default(),
                 corpus: Arc::new(RwLock::new(ServiceCorpus::default())),
                 epoch: Arc::new(AtomicU64::new(0)),
                 boot: Instant::now(),
@@ -166,7 +184,7 @@ mod service_app {
                     guard.state == "standby"
                 };
                 if needs_wake {
-                    self.trigger_scan(Vec::new());
+                    self.trigger_scan(Vec::new(), false, true);
                 }
             }
         }
@@ -202,13 +220,17 @@ mod service_app {
             );
         }
 
-        fn trigger_scan(&self, include_drives: Vec<String>) {
+        fn trigger_scan(&self, include_drives: Vec<String>, force: bool, search: bool) {
+            #[cfg(all(test, feature = "service-tests"))]
+            let include_drives = self.test_drives.get().cloned().unwrap_or(include_drives);
+            let want_sizes = Arc::clone(&self.want_sizes);
             let my_epoch = self.epoch.fetch_add(1, Ordering::AcqRel) + 1;
             self.is_standby.store(false, Ordering::Release);
             self.usn_needs_catchup.store(false, Ordering::Release);
             self.trimmed_since_activity.store(false, Ordering::Release);
             {
                 let mut guard = self.corpus.write().unwrap_or_else(|e| e.into_inner());
+                guard.volumes.clear();
                 guard.state = "indexing".to_owned();
                 guard.usn_watching = false;
                 guard.error = None;
@@ -232,23 +254,25 @@ mod service_app {
                     let drives = list_fixed_drives(&include_drives);
                     let non_ntfs_roots: Vec<String> = drives
                         .iter()
-                        .filter(|d| !d.is_ntfs)
+                        .filter(|d| search && !d.is_ntfs)
                         .map(|d| d.root.clone())
                         .collect();
-                    let results: Vec<Result<VolumeIndex, String>> = std::thread::scope(|scope| {
-                        let handles: Vec<_> = drives
-                            .iter()
-                            .map(|drv| scope.spawn(move || scan_fixed_volume(drv)))
-                            .collect();
-                        handles
+                    let results = if !search {
+                        quick_search::svc_runtime::size_volumes(&drives)
                             .into_iter()
-                            .map(|h| {
-                                h.join().unwrap_or_else(|_| {
-                                    Err("Volume scan worker panicked".to_owned())
-                                })
-                            })
+                            .map(Ok)
                             .collect()
-                    });
+                    } else {
+                        quick_search::svc_runtime::load_volumes(
+                            &drives,
+                            false, // Size tables are requested per drive, even on a cold ReFS scan.
+                            force,
+                            &|| {
+                                epoch.load(Ordering::Acquire) == my_epoch
+                                    && !STOP_FLAG.load(Ordering::Acquire)
+                            },
+                        )
+                    };
 
                     if epoch.load(Ordering::Acquire) != my_epoch
                         || STOP_FLAG.load(Ordering::Acquire)
@@ -265,13 +289,24 @@ mod service_app {
                         }
                     }
 
-                    let has_usn = vols.iter().any(|v| v.journal_id != 0);
+                    let failed = vols.is_empty();
+                    let has_usn = vols.iter().any(|v| v.journal_id != 0 || v.is_resyncing());
                     let elapsed_ms =
                         (started.elapsed().as_secs_f64() * 1000.0 * 10.0).round() / 10.0;
                     {
                         let mut guard = corpus.write().unwrap_or_else(|e| e.into_inner());
+                        if epoch.load(Ordering::Acquire) != my_epoch
+                            || STOP_FLAG.load(Ordering::Acquire)
+                        {
+                            return;
+                        }
+                        if !want_sizes.load(Ordering::Acquire) {
+                            for v in &mut vols {
+                                v.release_sizes();
+                            }
+                        }
                         guard.volumes = vols;
-                        guard.state = "ready".to_owned();
+                        guard.state = if failed { "error" } else { "ready" }.to_owned();
                         guard.scan_ms = elapsed_ms;
                         guard.usn_watching = has_usn || !non_ntfs_roots.is_empty();
                         guard.error = if errs.is_empty() {
@@ -279,6 +314,9 @@ mod service_app {
                         } else {
                             Some(errs.join("; "))
                         };
+                    }
+                    if failed {
+                        return;
                     }
                     let now = monotonic_ms(boot);
                     last_activity_ms.store(now, Ordering::Release);
@@ -289,38 +327,19 @@ mod service_app {
 
                     // Spawn live ReadDirectoryChangesW watchers for non-NTFS fixed drives (e.g. ReFS Dev Drive).
                     for root in non_ntfs_roots {
-                        let c = Arc::clone(&corpus);
                         let ep = Arc::clone(&epoch);
-                        let _ = std::thread::Builder::new()
-                            .name(format!("svc-watch-{}", root.trim_end_matches('\\')))
-                            .spawn(move || {
-                                let root_key = root.to_lowercase();
-                                watch_non_ntfs_volume(
-                                    &root,
-                                    || {
-                                        STOP_FLAG.load(Ordering::Acquire)
-                                            || ep.load(Ordering::Acquire) != my_epoch
-                                    },
-                                    |rel, is_delete, is_dir| {
-                                        let mut guard =
-                                            c.write().unwrap_or_else(|e| e.into_inner());
-                                        if let Some(vol) = guard
-                                            .volumes
-                                            .iter_mut()
-                                            .find(|v| v.root.to_lowercase() == root_key)
-                                        {
-                                            if is_delete {
-                                                vol.remove_relative_path(&rel);
-                                            } else {
-                                                vol.upsert_relative_path(&rel, is_dir);
-                                            }
-                                        }
-                                    },
-                                );
-                            });
+                        spawn_path_watcher(
+                            root,
+                            Arc::clone(&corpus),
+                            move |_| {
+                                !STOP_FLAG.load(Ordering::Acquire)
+                                    && ep.load(Ordering::Acquire) == my_epoch
+                            },
+                            |c| &mut c.volumes,
+                        );
                     }
 
-                    if has_usn {
+                    if search && has_usn {
                         while !STOP_FLAG.load(Ordering::Acquire)
                             && epoch.load(Ordering::Acquire) == my_epoch
                         {
@@ -361,9 +380,100 @@ mod service_app {
 
         fn handle_request(&self, req: PipeRequest, client: &File) -> PipeResponse {
             match req {
-                PipeRequest::Heartbeat { idle } => {
+                PipeRequest::SearchSession { folder_sizes, idle } => {
+                    self.session(client, true, folder_sizes, idle);
+                    self.status_reply()
+                }
+                PipeRequest::Session {
+                    search,
+                    folder_sizes,
+                    idle,
+                } => {
+                    self.session(client, search, folder_sizes, idle);
+                    self.status_reply()
+                }
+                PipeRequest::Ping => self.status_reply(),
+                PipeRequest::ResetSizes => {
+                    let mut guard = self.corpus.write().unwrap_or_else(|e| e.into_inner());
+                    for vol in &mut guard.volumes {
+                        vol.release_sizes();
+                    }
+                    match quick_search::svc_runtime::reset_size_cache() {
+                        Ok(_) => PipeResponse::Ack {
+                            message: "ok".into(),
+                        },
+                        Err(message) => PipeResponse::Error { message },
+                    }
+                }
+                PipeRequest::Inspect | PipeRequest::ClearCache => {
+                    match quick_search::svc_runtime::manage_cache(matches!(
+                        req,
+                        PipeRequest::ClearCache
+                    )) {
+                        Ok(bytes) => PipeResponse::Cache { bytes },
+                        Err(message) => PipeResponse::Error { message },
+                    }
+                }
+                PipeRequest::RefsFolderSizeTotals {
+                    root,
+                    serial,
+                    ids,
+                    extended,
+                } => {
+                    let snapshot = {
+                        let guard = self.corpus.read().unwrap_or_else(|e| e.into_inner());
+                        if guard.state == "ready" {
+                            quick_search::svc_runtime::refs_query(&guard.volumes, &root)
+                        } else {
+                            None
+                        }
+                    };
+                    let batch = snapshot
+                        .map(|q| {
+                            quick_search::svc_runtime::serve_refs(client, q, &ids, serial, extended)
+                        })
+                        .unwrap_or_default();
+                    PipeResponse::RefsFolderSizeTotals { batch }
+                }
+                PipeRequest::FolderSizeTotals {
+                    root,
+                    serial,
+                    ids,
+                    extended,
+                } => {
+                    let snapshot = {
+                        let guard = self.corpus.read().unwrap_or_else(|e| e.into_inner());
+                        if guard.state == "ready" {
+                            quick_search::svc_runtime::layout_query(&guard.volumes, &root)
+                        } else {
+                            None
+                        }
+                    };
+                    let batch = snapshot
+                        .map(|q| {
+                            quick_search::svc_runtime::serve_layout(
+                                client, q, &ids, serial, extended,
+                            )
+                        })
+                        .unwrap_or_default();
+                    PipeResponse::FolderSizeTotals { batch }
+                }
+                PipeRequest::FolderSizeChanges { root, cursor } => {
+                    let mut guard = self.corpus.write().unwrap_or_else(|e| e.into_inner());
+                    let changes = if guard.state == "ready" {
+                        quick_search::svc_runtime::volume_changes(
+                            &mut guard.volumes,
+                            &root,
+                            &cursor,
+                        )
+                    } else {
+                        Default::default()
+                    };
+                    PipeResponse::FolderSizeChanges { changes }
+                }
+                PipeRequest::Heartbeat { idle, folder_sizes } => {
                     let prev_idle = self.ui_idle.swap(idle, Ordering::AcqRel);
-                    self.wake_if_standby();
+                    self.session(client, true, folder_sizes, idle);
                     if idle && (!prev_idle || !self.trimmed_since_activity.load(Ordering::Acquire))
                     {
                         self.maybe_trim_for_light_sleep();
@@ -404,26 +514,18 @@ mod service_app {
                         message: if idle { "idle" } else { "active" }.to_owned(),
                     }
                 }
-                PipeRequest::Status => {
-                    self.wake_if_standby();
-                    let guard = self.corpus.read().unwrap_or_else(|e| e.into_inner());
-                    let indexed_files: u32 = guard.volumes.iter().map(|v| v.live_count).sum();
-                    let indexed_volumes = guard.volumes.iter().map(|v| v.root.clone()).collect();
-                    PipeResponse::Status {
-                        state: guard.state.clone(),
-                        indexed_files,
-                        indexed_volumes,
-                        scan_ms: guard.scan_ms,
-                        usn_watching: guard.usn_watching,
-                        error: guard.error.clone(),
-                        service_version: Some(
-                            quick_search::svc_runtime::BUNDLED_SERVICE_VERSION.to_owned(),
-                        ),
-                    }
+                PipeRequest::Status { folder_sizes } => {
+                    self.session(
+                        client,
+                        true,
+                        folder_sizes,
+                        self.ui_idle.load(Ordering::Acquire),
+                    );
+                    self.status_reply()
                 }
-                PipeRequest::Rebuild { include_drives } => {
+                PipeRequest::Rebuild { include_drives, .. } => {
                     self.touch_search_activity();
-                    self.trigger_scan(include_drives);
+                    self.trigger_scan(include_drives, true, true);
                     PipeResponse::Ack {
                         message: "Rebuild triggered".to_owned(),
                     }
@@ -467,14 +569,10 @@ mod service_app {
                     self.wake_if_standby();
                     self.sync_usn_if_stale(250);
                     let started = Instant::now();
-                    let parsed = parse_query(&query, &scope);
-                    let guard = self.corpus.read().unwrap_or_else(|e| e.into_inner());
-                    let total_indexed: u32 = guard.volumes.iter().map(|v| v.live_count).sum();
-                    let empty_mru: HashMap<String, u32> = HashMap::new();
-                    let (hits, queue_ms) = search_volumes_raw(
-                        &guard.volumes,
-                        &empty_mru,
-                        &parsed,
+                    let (hits, queue_ms, total_indexed) = self.visible_hits(
+                        client,
+                        &query,
+                        &scope,
                         &current_dir,
                         (limit as usize).clamp(1, 200),
                         &cancelled,
@@ -531,7 +629,7 @@ mod service_app {
         {
             let mut guard = corpus.write().unwrap_or_else(|e| e.into_inner());
             for vol in &mut guard.volumes {
-                if vol.journal_id != 0 {
+                if vol.journal_id != 0 || vol.is_resyncing() {
                     let _ = poll_usn_updates(vol);
                 }
             }
@@ -571,12 +669,7 @@ mod service_app {
                         if svc_watch.is_standby.load(Ordering::Acquire) {
                             continue;
                         }
-                        let now = monotonic_ms(svc_watch.boot);
-                        let last = svc_watch.last_activity_ms.load(Ordering::Acquire);
-                        if now.saturating_sub(last) >= IDLE_STANDBY_MS {
-                            svc_watch.enter_standby();
-                            continue;
-                        }
+                        svc_watch.reconcile(None);
                         if svc_watch.is_light_sleeping() {
                             svc_watch.maybe_trim_for_light_sleep();
                         }
@@ -794,9 +887,16 @@ fn main() {
     {
         let args: Vec<String> = std::env::args().skip(1).collect();
         if let [arg] = args.as_slice()
-            && matches!(arg.as_str(), "--install" | "--uninstall")
+            && matches!(
+                arg.as_str(),
+                "--install"
+                    | "--uninstall"
+                    | "--install-managed"
+                    | "--update-managed"
+                    | "--uninstall-managed"
+            )
         {
-            if let Err(reason) = setup::run(arg == "--install") {
+            if let Err(reason) = setup::run(arg) {
                 eprintln!("Index service setup failed: {reason:?}");
                 std::process::exit(reason as i32);
             }

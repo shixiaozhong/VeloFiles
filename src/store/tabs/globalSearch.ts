@@ -1,6 +1,7 @@
 import { FileSystem, type FileEntry } from "explorer-fs";
 import { isNonDirectoryPath } from "../tabsHelpers";
 import { QuickSearch } from "quick-search";
+import { prefsHydrated, quickSearchEnabled } from "../prefs";
 import { searchWithSignal } from "../searchRequest";
 
 export interface GlobalSearchResultPayload {
@@ -17,11 +18,13 @@ export async function executeGlobalSearchQuery(options: {
   onScheduleRetry: () => void;
 }): Promise<GlobalSearchResultPayload> {
   const q = options.rawQuery.trim();
-  if (!q) {
+  // Restored tabs can issue a query before the root lifecycle has run.
+  await prefsHydrated;
+  options.signal.throwIfAborted();
+  if (!q || !quickSearchEnabled()) {
     return { query: "", entries: [], elapsedMs: 0, totalIndexed: 0 };
   }
   const { signal } = options;
-  signal.throwIfAborted();
   const st = await QuickSearch.statusAsync();
   signal.throwIfAborted();
   if (st.state === "idle" || st.state === "standby") {

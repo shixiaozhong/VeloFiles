@@ -1,4 +1,5 @@
 import { computed, resource, signal } from "nsh";
+import { searchRevision } from "../searchRevision";
 import { quickSearchEnabled } from "../prefs";
 import type { GlobalSearchMeta, PaneId, PaneSearchScope } from "../tabsHelpers";
 import { executeGlobalSearchQuery, type GlobalSearchResultPayload } from "./globalSearch";
@@ -59,7 +60,7 @@ export function createPaneSearch(stateStore: ReturnType<typeof createTabState>) 
     const left = activeTab().left;
     const q = left.searchQuery.trim();
     if (!quickSearchEnabled() || left.searchScope !== "global" || !q) return undefined;
-    return `${q}\0${left.path}\0${_leftRefreshTick()}\0${_leftGlobalSearchTick()}`;
+    return `${q}\0${left.path}\0${_leftRefreshTick()}\0${_leftGlobalSearchTick()}\0${searchRevision()}`;
   });
 
   const _leftGlobalSearch = resource(
@@ -77,7 +78,7 @@ export function createPaneSearch(stateStore: ReturnType<typeof createTabState>) 
     if (!tab.dualPane || !quickSearchEnabled() || right.searchScope !== "global" || !q) {
       return undefined;
     }
-    return `${q}\0${right.path}\0${_rightRefreshTick()}\0${_rightGlobalSearchTick()}`;
+    return `${q}\0${right.path}\0${_rightRefreshTick()}\0${_rightGlobalSearchTick()}\0${searchRevision()}`;
   });
 
   const _rightGlobalSearch = resource(

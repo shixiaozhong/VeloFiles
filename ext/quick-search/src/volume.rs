@@ -38,9 +38,10 @@ impl FrnEntry {
 
     #[inline]
     pub fn frn(self) -> u64 {
-        u64::from_le_bytes([
-            self.0[0], self.0[1], self.0[2], self.0[3], self.0[4], self.0[5], 0, 0,
-        ])
+        Self::unpack(&self.0)
+    }
+    fn unpack(b: &[u8]) -> u64 {
+        u64::from_le_bytes([b[0], b[1], b[2], b[3], b[4], b[5], 0, 0])
     }
 
     #[inline]
@@ -165,6 +166,10 @@ pub struct VolumeIndex {
     pub entries: Vec<FileRecord>,
     /// Sorted 10-byte-per-entry `(FRN, idx)` table built once per volume scan for low-RAM O(log N) USN lookups.
     pub frn_sorted: Vec<FrnEntry>,
+    // When file records are already in FRN order the slot is implicit.
+    pub(crate) dense: Vec<[u8; 6]>,
+    // Bounded direct-mapped interner, discarded before publishing the volume.
+    intern: Vec<u32>,
     /// Tiny post-scan incremental FRN -> `u32` overlay for live USN / watcher creates.
     pub frn_delta: HashMap<u64, u32>,
     /// Sparse Chinese pinyin initials map, populated ONLY for entries containing CJK characters.
@@ -175,9 +180,50 @@ pub struct VolumeIndex {
     pub journal_id: u64,
     /// Next USN cursor for incremental polling.
     pub next_usn: i64,
+    /// ReFS uses an independent V3 size journal and 128-bit file identifiers.
+    pub(crate) refs_serial: Option<u64>,
+    pub(crate) sizes_only: bool,
+    pub(crate) recoveries: u32,
+    #[cfg(windows)]
+    pub(crate) recovery: Option<crate::recovery::Recovery>,
+    #[cfg(feature = "service-tests")]
+    pub restored_search: bool,
+    pub(crate) size_changes: crate::size_changes::History,
 }
 
 impl VolumeIndex {
+    pub fn is_resyncing(&self) -> bool {
+        #[cfg(windows)]
+        {
+            self.recovery.is_some()
+        }
+        #[cfg(not(windows))]
+        {
+            false
+        }
+    }
+
+    /// A recovery can start and finish between consecutive UI status polls.
+    pub fn recovery_revision(volumes: &[Self]) -> Option<u32> {
+        let revision = volumes
+            .iter()
+            .fold(0u32, |n, v| n.wrapping_add(v.recoveries));
+        (revision != 0).then_some(revision)
+    }
+
+    pub fn resyncing_roots(volumes: &[Self]) -> Option<Vec<String>> {
+        let roots: Vec<_> = volumes
+            .iter()
+            .filter(|v| v.is_resyncing())
+            .map(|v| v.root.clone())
+            .collect();
+        (!roots.is_empty()).then_some(roots)
+    }
+
+    pub fn release_sizes(&mut self) {
+        self.size_changes = Default::default();
+    }
+
     /// Creates an empty volume rooted at `root`.
     pub fn new(root: String) -> Self {
         let trimmed = root.trim_end_matches(['\\', '/']);
@@ -197,11 +243,21 @@ impl VolumeIndex {
             dirs: HashMap::new(),
             entries: Vec::new(),
             frn_sorted: Vec::new(),
+            dense: Vec::new(),
+            intern: Vec::new(),
             frn_delta: HashMap::new(),
             pinyin_map: HashMap::new(),
             live_count: 0,
             journal_id: 0,
             next_usn: 0,
+            refs_serial: None,
+            sizes_only: false,
+            recoveries: 0,
+            #[cfg(windows)]
+            recovery: None,
+            #[cfg(feature = "service-tests")]
+            restored_search: false,
+            size_changes: Default::default(),
         }
     }
 
@@ -241,6 +297,13 @@ impl VolumeIndex {
         }
         let len = bytes.len() as u16;
         let off = u32::try_from(self.name_arena.len()).ok()?;
+        // Avoid doubling a multi-million-entry arena on the first live rename.
+        if self.name_arena.len() + bytes.len() > self.name_arena.capacity()
+            && self.name_arena.len() >= 1024 * 1024
+        {
+            self.name_arena
+                .reserve_exact((self.name_arena.len() / 16).clamp(64 * 1024, 4 * 1024 * 1024));
+        }
         self.name_arena.extend_from_slice(bytes);
         Some((off, len))
     }
@@ -253,6 +316,13 @@ impl VolumeIndex {
         {
             return Some(idx);
         }
+        if !self.dense.is_empty() {
+            return self
+                .dense
+                .binary_search_by_key(&masked, |bytes| FrnEntry::unpack(bytes))
+                .ok()
+                .map(|n| n as u32);
+        }
         if !self.frn_sorted.is_empty()
             && let Ok(pos) = self.frn_sorted.binary_search_by_key(&masked, |e| e.frn())
         {
@@ -261,11 +331,85 @@ impl VolumeIndex {
         None
     }
 
+    fn bulk_name(&mut self, name: &str) -> Option<(u32, u16)> {
+        use std::hash::BuildHasher;
+        if self.entries.len() < 4096 || name.len() < 4 {
+            return self.push_arena_name(name);
+        }
+        if self.intern.is_empty() {
+            self.intern.resize(1 << 17, u32::MAX);
+        }
+        let slot = self.dirs.hasher().hash_one(name) as usize & (self.intern.len() - 1);
+        let prev = self.intern[slot] as usize;
+        if let Some(rec) = self.entries.get(prev)
+            && self.record_name(rec) == name
+        {
+            return Some((rec.name_off, rec.name_len()));
+        }
+        self.intern[slot] = self.entries.len().try_into().ok()?;
+        self.push_arena_name(name)
+    }
+
+    #[cfg(windows)]
+    pub(crate) fn unique_ids(&self) -> bool {
+        self.dense.windows(2).all(|w| w[0] != w[1])
+            && self.frn_sorted.windows(2).all(|w| w[0].frn() != w[1].frn())
+    }
+
+    #[cfg(windows)]
+    pub(crate) fn records(&self) -> impl Iterator<Item = (u64, &FileRecord)> {
+        // Merge only the small update overlay. A checkpoint stays ordered
+        // even after inserts, without sorting a second copy of the base.
+        let mut base = self
+            .dense
+            .iter()
+            .enumerate()
+            .map(|(idx, id)| (FrnEntry::unpack(id), idx))
+            .chain(self.frn_sorted.iter().map(|e| (e.frn(), e.idx() as usize)))
+            .peekable();
+        let mut extra: Vec<_> = self
+            .frn_delta
+            .iter()
+            .map(|(&id, &idx)| (id, idx as usize))
+            .collect();
+        extra.sort_unstable_by_key(|r| r.0);
+        let mut extra = extra.into_iter().peekable();
+        std::iter::from_fn(move || match (base.peek(), extra.peek()) {
+            (Some(a), Some(b)) if b.0 < a.0 => extra.next(),
+            (None, _) => extra.next(),
+            _ => base.next(),
+        })
+        .filter_map(|(id, idx)| {
+            self.entries
+                .get(idx)
+                .filter(|r| !r.is_deleted())
+                .map(|rec| (id, rec))
+        })
+    }
+
+    #[cfg(all(windows, feature = "service-tests"))]
+    pub fn search_payload(&self) -> (usize, usize, usize) {
+        let names = self
+            .entries
+            .iter()
+            .map(|rec| rec.name_len() as usize)
+            .sum::<usize>();
+        let actual = self.name_arena.capacity()
+            + self.entries.capacity() * 12
+            + self.dense.capacity() * 6
+            + self.frn_sorted.capacity() * 10;
+        (
+            actual,
+            names + self.entries.len() * 22,
+            self.name_arena.len(),
+        )
+    }
+
     /// Fast bulk append used during initial MFT / directory volume scan (avoids building a 4M-bucket HashMap).
     ///
     /// Call [`finalize_scan`](Self::finalize_scan) once all initial records have been pushed.
     pub fn push_bulk(&mut self, frn: u64, parent_frn: u64, name: &str, is_dir: bool) {
-        let Some((name_off, name_len)) = self.push_arena_name(name) else {
+        let Some((name_off, name_len)) = self.bulk_name(name) else {
             return;
         };
         let Ok(idx_u32) = u32::try_from(self.entries.len()) else {
@@ -282,7 +426,27 @@ impl VolumeIndex {
         let masked_frn = frn & FRN_MASK;
         self.entries
             .push(FileRecord::new(parent_frn, name_off, name_len, flags));
-        self.frn_sorted.push(FrnEntry::new(masked_frn, idx_u32));
+        // MFT and restored snapshots usually arrive in file-number order.
+        // Materialize positions only if enumeration breaks that invariant.
+        if self.frn_sorted.is_empty()
+            && self
+                .dense
+                .last()
+                .is_none_or(|last| FrnEntry::unpack(last) <= masked_frn)
+        {
+            self.dense
+                .push(masked_frn.to_le_bytes()[..6].try_into().unwrap());
+        } else {
+            if !self.dense.is_empty() {
+                self.frn_sorted.extend(
+                    std::mem::take(&mut self.dense)
+                        .into_iter()
+                        .enumerate()
+                        .map(|(idx, id)| FrnEntry::new(FrnEntry::unpack(&id), idx as u32)),
+                );
+            }
+            self.frn_sorted.push(FrnEntry::new(masked_frn, idx_u32));
+        }
         self.live_count = self.live_count.saturating_add(1);
         if let Some(py) = pinyin_init {
             self.pinyin_map.insert(idx_u32, py);
@@ -295,12 +459,8 @@ impl VolumeIndex {
 
     /// Finalizes the sorted FRN table after initial bulk scan and releases all excess capacity.
     pub fn finalize_scan(&mut self) {
-        if self.frn_sorted.len() > 1 {
-            let already_sorted = self.frn_sorted.windows(2).all(|w| w[0].frn() <= w[1].frn());
-            if !already_sorted {
-                self.frn_sorted.sort_unstable_by_key(|e| e.frn());
-            }
-        }
+        self.frn_sorted.sort_unstable_by_key(|e| e.frn());
+        self.intern = Vec::new();
         self.shrink_to_fit();
     }
 
@@ -356,6 +516,10 @@ impl VolumeIndex {
             return;
         };
 
+        if self.entries.len() == self.entries.capacity() && self.entries.len() >= 4096 {
+            self.entries
+                .reserve_exact((self.entries.len() / 32).clamp(512, 32768));
+        }
         self.entries
             .push(FileRecord::new(parent_frn, name_off, name_len, flags));
         self.frn_delta.insert(masked_frn, idx_u32);
@@ -394,6 +558,7 @@ impl VolumeIndex {
         self.entries.shrink_to_fit();
         self.dirs.shrink_to_fit();
         self.frn_sorted.shrink_to_fit();
+        self.dense.shrink_to_fit();
         self.frn_delta.shrink_to_fit();
         self.pinyin_map.shrink_to_fit();
     }
@@ -421,23 +586,6 @@ impl VolumeIndex {
         self.upsert(leaf_frn, parent_frn, leaf.to_owned(), is_dir);
     }
 
-    /// Removes a relative path like `repos\BambuStudio\Plater.cpp` from a non-NTFS volume.
-    pub fn remove_relative_path(&mut self, rel_path: &str) {
-        let parts: Vec<&str> = rel_path
-            .split(['\\', '/'])
-            .filter(|s| !s.is_empty())
-            .collect();
-        if parts.is_empty() {
-            return;
-        }
-        let mut parent_frn = NTFS_ROOT_FRN;
-        for dir_name in &parts[..parts.len() - 1] {
-            parent_frn = stable_path_frn(parent_frn, dir_name);
-        }
-        let leaf_frn = stable_path_frn(parent_frn, parts[parts.len() - 1]);
-        self.remove(leaf_frn);
-    }
-
     /// Reconstructs `(full_path, parent_dir)` for a record by walking its parent FRN chain.
     ///
     /// Returns `None` if the entry is an orphaned NTFS record whose ancestor chain does not reach root.
@@ -454,8 +602,11 @@ impl VolumeIndex {
     }
 
     pub(crate) fn resolve_parent(&self, rec: &FileRecord) -> Option<String> {
+        self.resolve_directory(rec.parent_frn(), true)
+    }
+
+    pub(crate) fn resolve_directory(&self, mut cur: u64, search: bool) -> Option<String> {
         let mut chain: Vec<&str> = Vec::with_capacity(8);
-        let mut cur = rec.parent_frn();
         let mut hops = 0u32;
 
         while cur != NTFS_ROOT_FRN {
@@ -467,9 +618,10 @@ impl VolumeIndex {
             let dir_name = self.slice_name(node.name_off, node.name_len);
             let node_parent = node.parent_frn();
             // Skip deleted Windows Recycle Bin or NTFS internal $Extend subtrees.
-            if dir_name.eq_ignore_ascii_case("$Recycle.Bin")
-                || dir_name.eq_ignore_ascii_case("System Volume Information")
-                || (node_parent == NTFS_ROOT_FRN && dir_name.starts_with('$'))
+            if search
+                && (dir_name.eq_ignore_ascii_case("$Recycle.Bin")
+                    || dir_name.eq_ignore_ascii_case("System Volume Information")
+                    || (node_parent == NTFS_ROOT_FRN && dir_name.starts_with('$')))
             {
                 return None;
             }

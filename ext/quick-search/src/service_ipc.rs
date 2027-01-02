@@ -14,9 +14,7 @@ pub const SERVICE_DISPLAY_NAME: &str = "VeloFiles Index Service";
 /// Executable filename for the standalone background index service.
 pub const SERVICE_EXE_NAME: &str = "VeloFilesIndexService.exe";
 
-/// Independent release version shared by the client and the service. Bump only for service changes.
-/// The last service version derived from the app manifest was 0.6.1.
-pub const BUNDLED_SERVICE_VERSION: &str = "1.0.0";
+include!(concat!(env!("OUT_DIR"), "/service_release.rs"));
 
 /// Stable exit codes passed from the elevated helper to the unelevated app.
 #[repr(u32)]
@@ -63,8 +61,47 @@ pub const LEGACY_SERVICE_NAME: &str = "NshIndexService";
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(tag = "cmd", rename_all = "snake_case")]
 pub enum PipeRequest {
-    Status,
+    /// An older service will reject this command, never waking a full
+    /// search index for a client that wants only directory totals.
+    Session {
+        search: bool,
+        folder_sizes: bool,
+        idle: bool,
+    },
+    /// Old servers reject this command without waking an unfiltered index.
+    SearchSession {
+        folder_sizes: bool,
+        idle: bool,
+    },
+    Inspect,
+    Ping,
+    ClearCache,
+    ResetSizes,
+    RefsFolderSizeTotals {
+        #[serde(default)]
+        extended: bool,
+        root: String,
+        serial: u64,
+        ids: Vec<[u8; 16]>,
+    },
+    FolderSizeTotals {
+        #[serde(default)]
+        extended: bool,
+        root: String,
+        serial: u32,
+        ids: Vec<u64>,
+    },
+    FolderSizeChanges {
+        root: String,
+        cursor: String,
+    },
+    Status {
+        #[serde(default)]
+        folder_sizes: bool,
+    },
     Heartbeat {
+        #[serde(default)]
+        folder_sizes: bool,
         #[serde(default)]
         idle: bool,
     },
@@ -73,8 +110,13 @@ pub enum PipeRequest {
     },
     Rebuild {
         #[serde(default)]
+        folder_sizes: bool,
+        #[serde(default)]
         include_drives: Vec<String>,
     },
+    // A server can be replaced between the session probe and a query.
+    // Accept legacy clients but never send a query that an old server could serve.
+    #[serde(rename = "visible_search", alias = "search")]
     Search {
         query: String,
         scope: String,
@@ -99,15 +141,40 @@ pub struct PipeHit {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum PipeResponse {
+    Cache {
+        bytes: u64,
+    },
+    RefsFolderSizeTotals {
+        #[serde(flatten)]
+        batch: crate::mft::Checked<[u8; 16]>,
+    },
+    FolderSizeTotals {
+        #[serde(flatten)]
+        batch: crate::mft::Checked<u64>,
+    },
+    FolderSizeChanges {
+        changes: crate::types::FolderSizeChanges,
+    },
     Status {
         state: String,
         indexed_files: u32,
         indexed_volumes: Vec<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        resyncing_volumes: Option<Vec<String>>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        recovery_revision: Option<u32>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        folder_size_index: Option<Box<crate::FolderSizeIndexStatus>>,
         scan_ms: f64,
         usn_watching: bool,
         error: Option<String>,
         #[serde(default)]
         service_version: Option<String>,
+        // All releases before the independent build counter are build zero.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        service_build: Option<u32>,
+        #[serde(default)]
+        filtered_search: bool,
     },
     Search {
         items: Vec<PipeHit>,
@@ -401,6 +468,20 @@ pub fn legacy_service_exe_path() -> std::path::PathBuf {
         .join("nsh-index-service.exe")
 }
 
+/// Both the unelevated maintenance check and the serialized setup helper
+/// must match the exact bundled service path recorded by the installer.
+#[cfg(windows)]
+pub fn owns_service(target: &std::path::Path, source: &std::path::Path) -> bool {
+    std::fs::read_to_string(target.with_extension("owner")).is_ok_and(|p| {
+        let owner = std::path::Path::new(&p);
+        owner.is_absolute()
+            && owner
+                .iter()
+                .map(|s| s.to_ascii_lowercase())
+                .eq(source.iter().map(|s| s.to_ascii_lowercase()))
+    })
+}
+
 // NSH preserves the project-relative windows.assets path under nsh/assets.
 fn service_asset(app_dir: &std::path::Path) -> std::path::PathBuf {
     app_dir
@@ -408,37 +489,33 @@ fn service_asset(app_dir: &std::path::Path) -> std::path::PathBuf {
         .join(SERVICE_EXE_NAME)
 }
 
-/// Locate the packaged service, excluding the installed ProgramData copy and
-/// any stale sibling left by an earlier installation.
+// A previous release build can predate the protocol used by the dev host.
+// On equal timestamps prefer debug, the usual development profile.
+#[cfg(any(debug_assertions, test))]
+fn development_service(target: &std::path::Path) -> Option<std::path::PathBuf> {
+    ["release", "debug"]
+        .into_iter()
+        .filter_map(|profile| {
+            let path = target.join(profile).join(SERVICE_EXE_NAME);
+            let meta = path.metadata().ok()?;
+            meta.is_file().then(|| (meta.modified().ok(), path))
+        })
+        .max_by_key(|(modified, _)| *modified)
+        .map(|(_, path)| path)
+}
+
 pub fn locate_bundled_service_binary() -> Option<std::path::PathBuf> {
-    let mut candidates = Vec::new();
-
-    if let Ok(exe) = std::env::current_exe()
-        && let Some(dir) = exe.parent()
-    {
-        candidates.push(service_asset(dir));
-    }
-
-    // Packaged releases must never elevate a binary found via the working directory.
     #[cfg(debug_assertions)]
+    if let Some(path) =
+        development_service(&std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("target"))
     {
-        // Development builds use the crate's compile-time manifest directory.
-        let manifest_dir = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"));
-        candidates.push(
-            manifest_dir
-                .join("target")
-                .join("release")
-                .join(SERVICE_EXE_NAME),
-        );
-        candidates.push(
-            manifest_dir
-                .join("target")
-                .join("debug")
-                .join(SERVICE_EXE_NAME),
-        );
+        return Some(path);
     }
 
-    candidates.into_iter().find(|p| p.is_file())
+    // Packaged releases only elevate their app-relative asset, never a CWD candidate.
+    let exe = std::env::current_exe().ok()?;
+    let asset = service_asset(exe.parent()?);
+    asset.is_file().then_some(asset)
 }
 
 /// Returns `true` when both files exist and their byte contents differ.
@@ -514,28 +591,23 @@ pub fn parse_semver_tuple(raw: &str) -> Option<(u32, u32, u32)> {
     Some((major, minor, patch))
 }
 
-/// Determines whether the app-bundled index service should be offered as an upgrade over the
-/// currently installed service.
-///
-/// - When the running service reports a valid semantic version, prompts **only** when
-///   `bundled_version > running_version` (never downgrading a newer installed service).
-/// - When the running service is legacy/unversioned (`None`), falls back to
-///   `binaries_differ`.
-pub fn is_bundled_service_newer(
-    bundled_version: &str,
-    running_version: Option<&str>,
-    binaries_differ: bool,
-) -> bool {
-    if let Some(rv) = running_version
-        && let (Some(b), Some(r)) = (parse_semver_tuple(bundled_version), parse_semver_tuple(rv))
-    {
-        return b > r;
-    }
-    binaries_differ
+/// Semver takes precedence. A legacy service with the same version but
+/// no build number predates every numbered build.
+pub fn compare_service_release(version: &str, build: Option<u32>) -> Option<std::cmp::Ordering> {
+    let bundled = (
+        parse_semver_tuple(BUNDLED_SERVICE_VERSION)?,
+        BUNDLED_SERVICE_BUILD,
+    );
+    let running = (parse_semver_tuple(version)?, build.unwrap_or(0));
+    Some(bundled.cmp(&running))
 }
 
 /// Only compare a live service. A stopped service's different bytes cannot establish upgrade order.
-pub fn is_service_update_available(service_connected: bool, running_version: Option<&str>) -> bool {
+pub fn is_service_update_available(
+    service_connected: bool,
+    running_version: Option<&str>,
+    running_build: Option<u32>,
+) -> bool {
     #[cfg(windows)]
     {
         if !service_connected {
@@ -555,15 +627,9 @@ pub fn is_service_update_available(service_connected: bool, running_version: Opt
             return false;
         }
 
-        // Fast authoritative path: when connected to a versioned service, compare semver directly
-        // so an older app build can never falsely prompt to downgrade a newer installed service.
-        if let Some(rv) = running_version
-            && let (Some(b), Some(r)) = (
-                parse_semver_tuple(BUNDLED_SERVICE_VERSION),
-                parse_semver_tuple(rv),
-            )
+        if let Some(order) = running_version.and_then(|v| compare_service_release(v, running_build))
         {
-            return b > r;
+            return order.is_gt();
         }
 
         let (Ok(meta_b), Ok(meta_i)) = (std::fs::metadata(&bundled), std::fs::metadata(&installed))
@@ -583,23 +649,31 @@ pub fn is_service_update_available(service_connected: bool, running_version: Opt
             && let Some((cached_key, cached_val)) = guard.as_ref()
             && *cached_key == key
         {
-            return is_bundled_service_newer(BUNDLED_SERVICE_VERSION, running_version, *cached_val);
+            return *cached_val;
         }
 
         let differs = files_differ(&bundled, &installed);
         if let Ok(mut guard) = cache.lock() {
             *guard = Some((key, differs));
         }
-        is_bundled_service_newer(BUNDLED_SERVICE_VERSION, running_version, differs)
+        differs
     }
     #[cfg(not(windows))]
     {
-        let _ = (service_connected, running_version);
+        let _ = (service_connected, running_version, running_build);
         false
     }
 }
 
+#[cfg(windows)]
+#[path = "managed_setup.rs"]
+pub(crate) mod managed;
+
 pub fn install_service() -> Result<(), String> {
+    #[cfg(windows)]
+    if managed::installed_copy() {
+        return run_setup("--install-managed");
+    }
     run_setup("--install")
 }
 
@@ -610,6 +684,28 @@ pub fn uninstall_service() -> Result<(), String> {
 #[cfg(not(windows))]
 fn run_setup(_: &str) -> Result<(), String> {
     Err("Windows index service is only supported on Windows.".to_owned())
+}
+
+// A legacy helper can exit successfully after reinstalling an obsolete service.
+// Verify the running pipe from the client's side without waking the index.
+#[cfg(any(windows, test))]
+fn verify_setup(reply: Result<PipeResponse, String>) -> Result<(), String> {
+    match reply {
+        Ok(PipeResponse::Status {
+            state,
+            filtered_search: true,
+            service_version: Some(version),
+            service_build,
+            ..
+        }) if matches!(state.as_str(), "standby" | "indexing" | "ready")
+            && compare_service_release(&version, service_build)
+                .is_some_and(|order| !order.is_gt()) =>
+        {
+            Ok(())
+        }
+        Err(_) => Err("Index service did not respond after setup.".into()),
+        _ => Err("Index service is incompatible after setup.".into()),
+    }
 }
 
 #[cfg(windows)]
@@ -628,6 +724,7 @@ fn run_setup(arg: &str) -> Result<(), String> {
     let bin = locate_bundled_service_binary()
         .ok_or("VeloFilesIndexService.exe is missing from the app directory.")?;
     let exe: Vec<_> = bin.as_os_str().encode_wide().chain([0]).collect();
+    let installing = matches!(arg, "--install" | "--install-managed" | "--update-managed");
     let arg: Vec<_> = arg.encode_utf16().chain([0]).collect();
     let mut info = SHELLEXECUTEINFOW {
         cbSize: std::mem::size_of::<SHELLEXECUTEINFOW>() as u32,
@@ -668,14 +765,18 @@ fn run_setup(arg: &str) -> Result<(), String> {
             }
             _ => Err(windows::core::Error::from_win32().to_string()),
         }
+    }?;
+    if installing {
+        verify_setup(send_request(&PipeRequest::Ping))?;
     }
+    Ok(())
 }
 
 #[cfg(test)]
 mod tests {
     use super::{
-        BUNDLED_SERVICE_VERSION, PipeResponse, files_differ, is_bundled_service_newer,
-        parse_semver_tuple,
+        BUNDLED_SERVICE_BUILD, BUNDLED_SERVICE_VERSION, PipeResponse, compare_service_release,
+        files_differ, parse_semver_tuple,
     };
     use std::fs;
 
@@ -687,6 +788,69 @@ mod tests {
             name
         ));
         p
+    }
+
+    #[test]
+    fn development_service_uses_most_recent_worktree_build() {
+        let target = temp_path("profiles");
+        let release = target.join("release").join(super::SERVICE_EXE_NAME);
+        let debug = target.join("debug").join(super::SERVICE_EXE_NAME);
+        let select = || super::development_service(&target);
+        assert_eq!(select(), None);
+        for path in [&release, &debug] {
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            fs::File::create(path)
+                .unwrap()
+                .set_modified(std::time::UNIX_EPOCH)
+                .unwrap();
+            assert_eq!(select().as_ref(), Some(path));
+        }
+        fs::write(&release, "new release").unwrap();
+        assert_eq!(select().as_ref(), Some(&release));
+        fs::File::create(&release)
+            .unwrap()
+            .set_modified(std::time::UNIX_EPOCH)
+            .unwrap();
+        fs::write(&debug, "new debug").unwrap();
+        assert_eq!(select().as_ref(), Some(&debug));
+        fs::remove_dir_all(target).unwrap();
+    }
+
+    #[test]
+    fn setup_requires_a_compatible_live_service_even_after_exit_zero() {
+        let status = |state: &str, version: &str, filtered_search| {
+            Ok(PipeResponse::Status {
+                state: state.into(),
+                indexed_files: 0,
+                indexed_volumes: vec![],
+                resyncing_volumes: None,
+                recovery_revision: None,
+                folder_size_index: None,
+                scan_ms: 0.,
+                usn_watching: false,
+                error: None,
+                service_version: Some(version.into()),
+                service_build: Some(BUNDLED_SERVICE_BUILD),
+                filtered_search,
+            })
+        };
+        for state in ["standby", "indexing", "ready"] {
+            assert!(super::verify_setup(status(state, BUNDLED_SERVICE_VERSION, true)).is_ok());
+        }
+        let mut old = status("ready", BUNDLED_SERVICE_VERSION, true);
+        if let Ok(PipeResponse::Status { service_build, .. }) = &mut old {
+            *service_build = None;
+        }
+        assert!(super::verify_setup(old).is_err());
+        assert!(super::verify_setup(status("ready", BUNDLED_SERVICE_VERSION, false)).is_err());
+        assert!(super::verify_setup(status("ready", "0.1.0", true)).is_err());
+        assert!(
+            super::verify_setup(Ok(PipeResponse::Error {
+                message: "unknown ping".into()
+            }))
+            .is_err()
+        );
+        assert!(super::verify_setup(Err("offline".into())).is_err());
     }
 
     #[test]
@@ -724,18 +888,14 @@ mod tests {
     }
 
     #[test]
-    fn versioned_service_ignores_rebuilds_and_migrates_from_app_versions() {
-        assert!(is_bundled_service_newer(
-            BUNDLED_SERVICE_VERSION,
-            Some("0.6.1"),
-            false
-        ));
-        assert!(!is_bundled_service_newer(
-            BUNDLED_SERVICE_VERSION,
-            Some(BUNDLED_SERVICE_VERSION),
-            true
-        ));
-        assert!(!super::is_service_update_available(false, None));
+    fn same_version_build_order_and_legacy_migration() {
+        let v = BUNDLED_SERVICE_VERSION;
+        let b = BUNDLED_SERVICE_BUILD;
+        assert!(compare_service_release(v, None).unwrap().is_gt());
+        assert!(compare_service_release(v, Some(b - 1)).unwrap().is_gt());
+        assert!(compare_service_release(v, Some(b)).unwrap().is_eq());
+        assert!(compare_service_release(v, Some(b + 1)).unwrap().is_lt());
+        assert!(!super::is_service_update_available(false, None, None));
     }
 
     #[test]
@@ -769,16 +929,13 @@ mod tests {
         assert_eq!(parse_semver_tuple("invalid"), None);
         assert!(parse_semver_tuple(BUNDLED_SERVICE_VERSION).is_some());
 
-        // Bundled strictly newer -> prompt upgrade
-        assert!(is_bundled_service_newer("0.2.0", Some("0.1.0"), true));
-        assert!(is_bundled_service_newer("0.2.0", Some("0.1.0"), false));
-        // Installed service strictly newer -> never prompt / never downgrade
-        assert!(!is_bundled_service_newer("0.1.0", Some("0.2.0"), true));
-        // Same version -> already up to date
-        assert!(!is_bundled_service_newer("0.2.0", Some("0.2.0"), true));
-        // Legacy service without version field -> fall back to binary diff
-        assert!(is_bundled_service_newer("0.2.0", None, true));
-        assert!(!is_bundled_service_newer("0.2.0", None, false));
+        assert!(
+            compare_service_release("0.6.1", Some(u32::MAX))
+                .unwrap()
+                .is_gt()
+        );
+        assert!(compare_service_release("999.0.0", None).unwrap().is_lt());
+        assert_eq!(compare_service_release("invalid", None), None);
 
         // Legacy status payload missing `service_version` still deserializes cleanly
         let legacy_json = r#"{"kind":"status","state":"ready","indexed_files":10,"indexed_volumes":["C:\\"],"scan_ms":12.0,"usn_watching":true,"error":null}"#;
@@ -787,6 +944,11 @@ mod tests {
             parsed,
             PipeResponse::Status {
                 service_version: None,
+                service_build: None,
+                filtered_search: false,
+                resyncing_volumes: None,
+                recovery_revision: None,
+                folder_size_index: None,
                 ..
             }
         ));

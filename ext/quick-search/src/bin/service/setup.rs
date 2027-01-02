@@ -1,8 +1,9 @@
 //! Elevated setup. Keep the existing SCM registration and a recoverable copy of the old image
 //! until the replacement answers on the pipe. Index construction can finish later.
 use quick_search::svc_runtime::{
-    BUNDLED_SERVICE_VERSION, LEGACY_SERVICE_NAME, PipeRequest, PipeResponse, SERVICE_DISPLAY_NAME,
-    SERVICE_NAME, SetupFailure as Failure, installed_service_exe_path, legacy_service_exe_path,
+    BUNDLED_SERVICE_BUILD, BUNDLED_SERVICE_VERSION, LEGACY_SERVICE_NAME, PipeRequest, PipeResponse,
+    SERVICE_DISPLAY_NAME, SERVICE_NAME, SERVICE_RELEASE, SetupFailure as Failure,
+    compare_service_release, installed_service_exe_path, legacy_service_exe_path, owns_service,
     send_request,
 };
 use std::fs::{self, File, OpenOptions};
@@ -114,15 +115,25 @@ fn register(target: &Path) -> Result {
     Ok(())
 }
 
+fn health(expected: Option<&str>) -> std::result::Result<PipeResponse, String> {
+    let r = send_request(&PipeRequest::Ping);
+    if expected.is_none() && !matches!(r, Ok(PipeResponse::Status { .. })) {
+        return send_request(&PipeRequest::Status {
+            folder_sizes: false,
+        });
+    }
+    r
+}
+
 fn start(expected: Option<&str>) -> Result {
     if !sc(&["start", SERVICE_NAME]) {
         return Err(Failure::Start);
     }
     if wait_until(|| {
         matches!(state(), Ok(Some(SERVICE_RUNNING)))
-            && matches!(send_request(&PipeRequest::Status),
-                Ok(PipeResponse::Status { service_version, .. })
-                    if expected.is_none() || service_version.as_deref() == expected)
+            && matches!(health(expected),
+                Ok(PipeResponse::Status { service_version, service_build, filtered_search, .. })
+                    if expected.is_none() || (filtered_search && service_version.as_deref() == expected && service_build == Some(BUNDLED_SERVICE_BUILD)))
     }) {
         Ok(())
     } else {
@@ -148,7 +159,37 @@ fn cleanup_legacy_service() {
     }
 }
 
-pub fn run(install: bool) -> Result {
+fn newer_service() -> bool {
+    matches!(send_request(&PipeRequest::Ping), Ok(PipeResponse::Status {
+        service_version: Some(version), service_build, ..
+    }) if compare_service_release(&version, service_build).is_some_and(|o| o.is_lt()))
+}
+
+// A stopped service has no pipe. Preserve the verified release with its
+// image so repair cannot silently replace a newer build with an older one.
+fn previous_release(target: &Path) -> Result<Option<String>> {
+    if !target.is_file() {
+        return Ok(None);
+    }
+    let release = match fs::read_to_string(target.with_extension("release")) {
+        Ok(value) => value,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        _ => return Err(Failure::Stage),
+    };
+    let (version, build) = release.split_once('/').ok_or(Failure::Stage)?;
+    let build = build.parse().map_err(|_| Failure::Stage)?;
+    if compare_service_release(version, Some(build)).is_none_or(|o| o.is_lt()) {
+        return Err(Failure::Stage);
+    }
+    Ok(Some(release))
+}
+
+pub fn run(action: &str) -> Result {
+    let install = matches!(
+        action,
+        "--install" | "--install-managed" | "--update-managed"
+    );
+    let managed = action.ends_with("-managed");
     let target = installed_service_exe_path();
     fs::create_dir_all(target.parent().ok_or(Failure::Stage)?).map_err(|_| Failure::Stage)?;
     // Also serialize separate portable copies of VeloFiles on the same machine.
@@ -163,20 +204,24 @@ pub fn run(install: bool) -> Result {
             Some(32) => Failure::Busy, // ERROR_SHARING_VIOLATION
             _ => Failure::Stage,
         })?;
+    let source = std::env::current_exe().map_err(|_| Failure::Stage)?;
+    // The owner may have changed while the UAC prompt was open. An explicit
+    // install may take over, but automatic updates and removal may not.
+    if managed && action != "--install-managed" && !owns_service(&target, &source) {
+        return Ok(());
+    }
     let staged = target.with_extension("new");
     remove_file(&staged)?;
     if install {
-        let source = std::env::current_exe().map_err(|_| Failure::Stage)?;
-        let result = install_image(&source, &target, &mut WindowsService);
+        if newer_service() {
+            return Err(Failure::Stage);
+        }
+        let result = install_image(&source, &target, &mut WindowsService, managed);
         let _ = remove_file(&staged);
         result?;
     } else {
-        stop()?;
-        remove_registration()?;
-        if !wait_until(|| remove_file(&target).is_ok()) {
-            return Err(Failure::Uninstall);
-        }
-        remove_file(&target.with_extension("previous"))?;
+        let _ = send_request(&PipeRequest::ClearCache);
+        uninstall_image(&target, &mut WindowsService)?;
     }
     cleanup_legacy_service();
     Ok(())
@@ -210,9 +255,42 @@ impl Service for WindowsService {
     }
 }
 
-fn install_image(source: &Path, target: &Path, service: &mut impl Service) -> Result {
+fn uninstall_image(target: &Path, service: &mut impl Service) -> Result {
+    service.stop()?;
+    service.remove()?;
+    if !wait_until(|| remove_file(target).is_ok()) {
+        return Err(Failure::Uninstall);
+    }
+    remove_file(&target.with_extension("previous"))?;
+    remove_file(&target.with_extension("release"))?;
+    remove_file(&target.with_extension("owner"))
+}
+
+fn publish_marker(target: &Path, extension: &str, value: &str) -> Result {
+    use std::io::Write;
+    let staged = target.with_extension("new");
+    let mut file = File::create_new(&staged).map_err(|_| Failure::Stage)?;
+    let write = file
+        .write_all(value.as_bytes())
+        .and_then(|_| file.sync_all());
+    drop(file);
+    if write.is_err() || fs::rename(&staged, target.with_extension(extension)).is_err() {
+        let _ = remove_file(&staged);
+        return Err(Failure::Stage);
+    }
+    Ok(())
+}
+
+fn install_image(
+    source: &Path,
+    target: &Path,
+    service: &mut impl Service,
+    managed: bool,
+) -> Result {
     let staged = target.with_extension("new");
     let previous = target.with_extension("previous");
+    let old_release = previous_release(target)?;
+    let mut marked = false;
     // Fail before interrupting a working service on disk-full or copy errors.
     let copy = |src: &Path, dst: &Path| -> std::io::Result<()> {
         let mut out = File::create_new(dst)?;
@@ -240,7 +318,17 @@ fn install_image(source: &Path, target: &Path, service: &mut impl Service) -> Re
             service.register(target)?;
             created = true;
         }
-        service.start(Some(BUNDLED_SERVICE_VERSION))
+        service.start(Some(BUNDLED_SERVICE_VERSION))?;
+        publish_marker(target, "release", SERVICE_RELEASE)?;
+        marked = true;
+        // Ownership is the last commit point.
+        if managed {
+            publish_marker(target, "owner", source.to_str().ok_or(Failure::Stage)?)?;
+        } else {
+            // A manual portable/development install has no installer owner.
+            remove_file(&target.with_extension("owner")).map_err(|_| Failure::Stage)?;
+        }
+        Ok(())
     })();
     if let Err(reason) = result {
         let rollback = (|| -> Result {
@@ -257,9 +345,18 @@ fn install_image(source: &Path, target: &Path, service: &mut impl Service) -> Re
                     remove_file(target)?;
                 }
             }
+            let restore_marker = if marked {
+                match old_release {
+                    Some(value) => publish_marker(target, "release", &value),
+                    None => remove_file(&target.with_extension("release")),
+                }
+            } else {
+                Ok(())
+            };
             if restart {
                 service.start(None)?;
             }
+            restore_marker?;
             Ok(())
         })();
         if rollback.is_err() {
@@ -326,7 +423,16 @@ mod tests {
         if service.initial.is_some() {
             fs::write(&target, b"old").unwrap();
         }
-        assert_eq!(install_image(&source, &target, service), expected);
+        assert_eq!(install_image(&source, &target, service, true), expected);
+        assert_eq!(owns_service(&target, &source), expected.is_ok());
+        if expected.is_ok() {
+            assert_eq!(
+                fs::read_to_string(target.with_extension("release")).unwrap(),
+                SERVICE_RELEASE
+            );
+            fs::remove_file(target.with_extension("release")).unwrap();
+            fs::remove_file(target.with_extension("owner")).unwrap();
+        }
         assert_eq!(fs::read(&target).ok().as_deref(), image);
         assert!(!target.with_extension("previous").exists());
         assert!(!target.with_extension("new").exists());
@@ -334,6 +440,123 @@ mod tests {
         if image.is_some() {
             fs::remove_file(target).unwrap();
         }
+        fs::remove_dir(dir).unwrap();
+    }
+
+    #[test]
+    fn managed_first_install_and_uninstall() {
+        let dir = std::env::temp_dir().join(format!("vf-managed-{}", std::process::id()));
+        fs::create_dir(&dir).unwrap();
+        let target = dir.join("index.exe");
+        let source = dir.join("bundle.exe");
+        fs::write(&source, b"new").unwrap();
+        let mut svc = FakeService::default();
+        install_image(&source, &target, &mut svc, true).unwrap();
+        assert!(owns_service(&target, &source));
+        uninstall_image(&target, &mut svc).unwrap();
+        assert_eq!(svc.calls, ["stop", "register", "start", "stop", "delete"]);
+        fs::remove_file(source).unwrap();
+        fs::remove_dir(dir).unwrap();
+    }
+
+    #[test]
+    fn service_takeover_is_committed_only_after_a_healthy_start() {
+        let dir = std::env::temp_dir().join(format!("vf-owner-switch-{}", std::process::id()));
+        fs::create_dir(&dir).unwrap();
+        let target = dir.join("index.exe");
+        let a = dir.join("A.exe");
+        let b = dir.join("B.exe");
+        fs::write(&a, b"installed").unwrap();
+        fs::write(&b, b"portable").unwrap();
+        let mut svc = FakeService::default();
+        install_image(&a, &target, &mut svc, true).unwrap();
+        svc.initial = Some(SERVICE_RUNNING);
+        assert!(owns_service(&target, &dir.join("a.exe")));
+        assert!(!owns_service(&target, &b));
+        svc.fail_new = true;
+        assert_eq!(
+            install_image(&b, &target, &mut svc, false),
+            Err(Failure::Restored)
+        );
+        assert!(owns_service(&target, &a));
+        assert_eq!(fs::read(&target).unwrap(), b"installed");
+        svc.fail_new = false;
+        install_image(&b, &target, &mut svc, false).unwrap();
+        assert!(!target.with_extension("owner").exists());
+        assert!(!owns_service(&target, &a));
+        assert_eq!(fs::read(&target).unwrap(), b"portable");
+        install_image(&a, &target, &mut svc, true).unwrap();
+        install_image(&b, &target, &mut svc, true).unwrap();
+        assert!(!owns_service(&target, &a));
+        assert!(owns_service(&target, &b));
+        uninstall_image(&target, &mut svc).unwrap();
+        fs::remove_file(a).unwrap();
+        fs::remove_file(b).unwrap();
+        fs::remove_dir(dir).unwrap();
+    }
+
+    #[test]
+    fn refuses_downgrade_before_touching_stopped_service() {
+        let dir = std::env::temp_dir().join(format!("vf-release-{}", std::process::id()));
+        fs::create_dir(&dir).unwrap();
+        let target = dir.join("service.exe");
+        fs::write(&target, b"newer").unwrap();
+        let mut svc = FakeService {
+            initial: Some(SERVICE_STOPPED),
+            ..Default::default()
+        };
+        for release in [
+            format!("{BUNDLED_SERVICE_VERSION}/{}", BUNDLED_SERVICE_BUILD + 1),
+            "999.0.0/1".into(),
+            "invalid".into(),
+        ] {
+            fs::write(target.with_extension("release"), release).unwrap();
+            assert_eq!(
+                install_image(&target, &target, &mut svc, true),
+                Err(Failure::Stage)
+            );
+            assert!(svc.calls.is_empty());
+            assert_eq!(fs::read(&target).unwrap(), b"newer");
+            assert!(!target.with_extension("new").exists());
+        }
+        fs::remove_file(target.with_extension("release")).unwrap();
+        fs::remove_file(target).unwrap();
+        fs::remove_dir(dir).unwrap();
+    }
+
+    #[test]
+    fn failed_owner_commit_rolls_back_service() {
+        let dir = std::env::temp_dir().join(format!("vf-owner-fail-{}", std::process::id()));
+        fs::create_dir(&dir).unwrap();
+        let target = dir.join("index.exe");
+        let source = dir.join("bundle.exe");
+        fs::write(&target, b"old").unwrap();
+        fs::write(&source, b"new").unwrap();
+        fs::create_dir(target.with_extension("owner")).unwrap();
+        fs::write(target.with_extension("release"), "0.9.0/1").unwrap();
+        let mut svc = FakeService {
+            initial: Some(SERVICE_RUNNING),
+            ..Default::default()
+        };
+        assert_eq!(
+            install_image(&source, &target, &mut svc, true),
+            Err(Failure::Restored)
+        );
+        assert_eq!(svc.calls, ["stop", "start", "stop", "restart old"]);
+        assert_eq!(fs::read(&target).unwrap(), b"old");
+        assert_eq!(
+            install_image(&source, &target, &mut svc, false),
+            Err(Failure::Restored)
+        );
+        assert_eq!(fs::read(&target).unwrap(), b"old");
+        assert_eq!(
+            fs::read_to_string(target.with_extension("release")).unwrap(),
+            "0.9.0/1"
+        );
+        fs::remove_file(target.with_extension("release")).unwrap();
+        fs::remove_dir(target.with_extension("owner")).unwrap();
+        fs::remove_file(source).unwrap();
+        fs::remove_file(target).unwrap();
         fs::remove_dir(dir).unwrap();
     }
 
@@ -380,4 +603,18 @@ mod tests {
         with_images("initial", &mut svc, Err(Failure::Start), None);
         assert_eq!(svc.calls, ["stop", "register", "start", "stop", "delete"]);
     }
+}
+
+#[test]
+fn uninstall_only_acts_on_the_registered_bundle() {
+    let dir = std::env::temp_dir().join(format!("vf-owner-{}", std::process::id()));
+    fs::create_dir(&dir).unwrap();
+    let target = dir.join("image.exe");
+    let current = dir.join("bundle.exe");
+    assert!(!owns_service(&target, &current));
+    fs::write(target.with_extension("owner"), current.to_str().unwrap()).unwrap();
+    assert!(owns_service(&target, &current));
+    assert!(!owns_service(&target, &dir.join("other.exe")));
+    fs::remove_file(target.with_extension("owner")).unwrap();
+    fs::remove_dir(dir).unwrap();
 }

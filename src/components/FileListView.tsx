@@ -2,7 +2,7 @@ import { PluginViews } from "./ExtensionSlots";
 import { observeDirectory, folderFor } from "../store/plugins/extensions/kernel";
 import { containerShape, panelStyle } from "../ui/chrome";
 import type { ListRef, ViewRef, WheelEvent } from "nsh";
-import { cleanup, computed, effect, linkedSignal, signal, View } from "nsh";
+import { cleanup, computed, effect, lifecycle, linkedSignal, signal, View } from "nsh";
 import { FileSystem, type FileEntry } from "explorer-fs";
 import { folderTitleFromPath, groupEntries, type EntryGroup } from "../format";
 import { localizedTagLabel, t } from "../i18n";
@@ -11,6 +11,13 @@ import {
   activePane,
   activeTabId,
   autoCalculateFolderSizes,
+  indexStatus,
+  refreshIndexedFolderSizes,
+  prepareIndexedFolderSizes,
+  openSizeDrives,
+  tabs,
+  folderSizeInvalidations,
+  cancelAutomaticFolderSizes,
   calculateFolderSizes,
   cancelFolderSizeChannel,
   classifyArchivePasswordError,
@@ -272,6 +279,19 @@ export function FileListView(props: {
     grid: createListVisibility(),
     list: createListVisibility(),
   };
+  const visibleFolderPaths = () => {
+    const mode = paneViewMode(pane());
+    if (mode !== "details" && mode !== "list" && mode !== "grid") return [];
+    const paths: string[] = [];
+    const source = mode === "details" ? detailsRows() : mode === "grid" ? gridRows()
+      : isListGrouped() ? compactListGroupedRows() : compactListColumns();
+    visibility[mode].each(source.length, (i) => {
+      const row = source.at(i);
+      if ("entry" in row && row.entry.isDir) paths.push(row.entry.path);
+      if ("items" in row) for (const item of row.items) if (item.isDir) paths.push(item.path);
+    });
+    return paths;
+  };
   const listRefVersion = signal(0);
   let listRefBumpScheduled = false;
   const bumpListRefVersion = () => {
@@ -447,18 +467,59 @@ export function FileListView(props: {
   });
 
   // Optionally auto-calculate uncached folder sizes in the active folder.
+  const canUseIndex = computed(() =>
+    autoCalculateFolderSizes() &&
+    indexStatus().state === "ready" && indexStatus().usnWatching,
+  );
+  // Both visible panes have priority over other tabs. A stable key keeps
+  // selection changes and status heartbeats from restarting the timers.
+  const sizeDrivePlan = computed(() => {
+    if (pane() !== "left" || !canUseIndex() || lifecycle() === "background") return "";
+    const active = activeTabId();
+    const visible: string[] = [];
+    const other: string[] = [];
+    for (const tab of tabs()) {
+      const paths = tab.id === active ? visible : other;
+      paths.push(tab.left.path);
+      if (tab.dualPane) paths.push(tab.right.path);
+    }
+    const volumes = indexStatus().indexedVolumes;
+    return openSizeDrives(volumes, visible).join(",") + "|" + openSizeDrives(volumes, other).join(",");
+  });
+  effect(() => {
+    const plan = sizeDrivePlan();
+    if (!plan) return;
+    const [visible, other] = plan.split("|");
+    return prepareIndexedFolderSizes(visible.split(",").filter(Boolean), other.split(",").filter(Boolean));
+  });
+  let previousIndexMode = false;
   effect(() => {
     const enabled = autoCalculateFolderSizes();
+    const useIndex = canUseIndex();
+    if (useIndex) void folderSizeInvalidations();
     const path = panePath();
     const list = entries();
     const channel = folderSizeChannel();
     const seq = ++folderSizeEffectSeq;
+    if (previousIndexMode !== useIndex) cancelAutomaticFolderSizes(channel);
+    previousIndexMode = useIndex;
     if (enabled && !isVirtualView(path)) {
       queueMicrotask(() => {
         if (paneScanDisposed || seq !== folderSizeEffectSeq) return;
-        calculateFolderSizes(list, { automatic: true, channel });
+        calculateFolderSizes(list, { automatic: true, channel, useIndex, viewport: visibleFolderPaths });
       });
+    } else {
+      cancelAutomaticFolderSizes(channel);
     }
+  });
+
+  // The listing watcher observes immediate children only. Deep writes do not
+  // necessarily change a displayed folder's mtime.
+  effect(() => {
+    if (!canUseIndex() || lifecycle() === "background" || isVirtualView(panePath())) return;
+    const path = panePath();
+    const timer = setInterval(() => refreshIndexedFolderSizes(path), 3000);
+    return () => clearInterval(timer);
   });
 
   observeDirectory(() => ["pane", ownerWindowId, pane()].join(":"), panePath, entries);

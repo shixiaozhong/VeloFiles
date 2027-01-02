@@ -9,33 +9,71 @@
 
 mod apps;
 mod calc;
+#[cfg(windows)]
+mod diagnostics;
 mod elevation;
 mod fallback;
 mod index;
+#[cfg(windows)]
+mod index_cache;
 mod matcher;
+mod mft;
 mod ntfs;
+#[cfg(windows)]
+mod path_changes;
 mod pinyin_util;
+#[cfg(windows)]
+mod recovery;
+#[cfg(windows)]
+mod search_snapshot;
 mod service_ipc;
+mod size_changes;
 mod types;
 mod volume;
 
 use nsh_core::prelude::*;
 
-pub use types::{IndexStatus, MruEntry, SearchHit, SearchResponse};
+pub use types::{
+    FolderSizeChanges, FolderSizeIndexStatus, IndexStatus, IndexedFolderBatch, IndexedFolderTotal,
+    MruEntry, SearchHit, SearchResponse,
+};
 
 /// Internal shared runtime helpers consumed by the standalone `VeloFilesIndexService` binary.
 #[doc(hidden)]
 pub mod svc_runtime {
     pub use crate::index::search_volumes_raw;
+    #[cfg(windows)]
+    pub use crate::index_cache::{manage_cache, reset_size_cache};
     pub use crate::matcher::parse_query;
-    pub use crate::ntfs::{
-        FixedDrive, list_fixed_drives, poll_usn_updates, scan_fixed_volume, watch_non_ntfs_volume,
+    #[cfg(all(windows, feature = "service-tests"))]
+    pub use crate::mft::fixtures::*;
+    #[cfg(windows)]
+    pub use crate::mft::refs::{
+        identify as refs_identify, query as refs_query, serve as serve_refs,
     };
+    #[cfg(windows)]
+    pub use crate::mft::windows::as_client;
+    pub use crate::mft::{Checked, size_index_status};
+    #[cfg(windows)]
+    pub use crate::mft::{query as layout_query, serve as serve_layout};
+    pub use crate::ntfs::load_volumes;
+    pub use crate::ntfs::scan_with_sizes;
+    pub use crate::ntfs::{FixedDrive, list_fixed_drives, poll_usn_updates, scan_fixed_volume};
+    #[cfg(windows)]
+    pub use crate::path_changes::spawn_path_watcher;
+    #[cfg(all(windows, feature = "service-tests"))]
+    pub use crate::search_snapshot::FAIL_INITIAL_SCAN;
+    #[cfg(windows)]
+    pub use crate::search_snapshot::size_volumes;
+    #[cfg(windows)]
+    pub use crate::service_ipc::owns_service;
     pub use crate::service_ipc::{
-        BUNDLED_SERVICE_VERSION, LEGACY_SERVICE_NAME, PIPE_NAME, PipeHit, PipeRequest,
-        PipeResponse, SERVICE_DISPLAY_NAME, SERVICE_NAME, SetupFailure, installed_service_exe_path,
-        legacy_service_exe_path, send_request,
+        BUNDLED_SERVICE_BUILD, BUNDLED_SERVICE_VERSION, LEGACY_SERVICE_NAME, PIPE_NAME, PipeHit,
+        PipeRequest, PipeResponse, SERVICE_DISPLAY_NAME, SERVICE_NAME, SERVICE_RELEASE,
+        SetupFailure, compare_service_release, installed_service_exe_path, legacy_service_exe_path,
+        parse_semver_tuple, send_request,
     };
+    pub use crate::size_changes::volume_changes;
     pub use crate::volume::VolumeIndex;
 }
 
@@ -51,10 +89,83 @@ pub struct QuickSearch;
 
 #[module]
 impl QuickSearch {
+    /// Set independent search and automatic size preferences for all windows.
+    pub fn configure_index(search: bool, folder_sizes: bool) {
+        index::configure(search, folder_sizes);
+    }
+
+    /// Only affects the next cold scan. Never starts a service or a job.
+    pub fn set_folder_size_hint(enabled: bool) {
+        index::FOLDER_SIZES.store(enabled, std::sync::atomic::Ordering::Release);
+    }
+
+    /// Deferred IDs are resolved back to this request's paths before reaching JS.
+    pub async fn folder_size_batch(
+        root: String,
+        paths: Vec<String>,
+        extended: bool,
+    ) -> IndexedFolderBatch {
+        #[cfg(windows)]
+        {
+            blocking(move || index::folder_size_totals(root, paths, extended))
+                .await
+                .unwrap_or_default()
+        }
+        #[cfg(not(windows))]
+        {
+            let _ = (root, paths, extended);
+            IndexedFolderBatch::default()
+        }
+    }
+
+    /// Return only complete directory totals that this caller may read.
+    pub async fn folder_size_totals(root: String, paths: Vec<String>) -> Vec<IndexedFolderTotal> {
+        #[cfg(windows)]
+        {
+            blocking(move || index::folder_size_totals(root, paths, false).totals)
+                .await
+                .unwrap_or_default()
+        }
+        #[cfg(not(windows))]
+        {
+            let _ = (root, paths);
+            Vec::new()
+        }
+    }
+
+    /// Consult only an already active index. Unsupported services return an empty cursor.
+    pub async fn folder_size_changes(root: String, cursor: String) -> FolderSizeChanges {
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            blocking(move || index::folder_size_changes(root, cursor))
+                .await
+                .unwrap_or_default()
+        }
+        #[cfg(target_arch = "wasm32")]
+        {
+            index::folder_size_changes(root, cursor)
+        }
+    }
+
     /// Returns the current indexing state, backend mode (`"ntfs-mft"` or `"fallback"`),
     /// Administrator elevation status, and file/app counts.
     pub fn status() -> IndexStatus {
         index::status()
+    }
+
+    /// Return snapshot bytes, optionally removing only persisted copies.
+    pub async fn index_cache_bytes(clear: bool) -> Result<f64, String> {
+        #[cfg(windows)]
+        {
+            blocking(move || index::cache_bytes(clear))
+                .await
+                .map_err(|e| e.to_string())?
+        }
+        #[cfg(not(windows))]
+        {
+            let _ = clear;
+            Ok(0.0)
+        }
     }
 
     /// Asynchronously probes the background index service and returns current indexing status
@@ -375,6 +486,11 @@ mod tests {
             limit: 40,
         };
         let raw = serde_json::to_string(&req).expect("serialize req");
+        assert!(raw.contains("visible_search"));
+        assert!(matches!(
+            serde_json::from_str::<PipeRequest>(&raw.replace("visible_search", "search")),
+            Ok(PipeRequest::Search { .. })
+        ));
         let parsed: PipeRequest = serde_json::from_str(&raw).expect("deserialize req");
         match parsed {
             PipeRequest::Search { query, limit, .. } => {
@@ -390,9 +506,40 @@ mod tests {
         .expect("search response from a service without queue timings");
         assert!(matches!(legacy, PipeResponse::Search { queue_ms, .. } if queue_ms == 0.0));
 
+        for cmd in [
+            r#"{"cmd":"status"}"#,
+            r#"{"cmd":"rebuild","include_drives":[]}"#,
+        ] {
+            assert!(matches!(
+                serde_json::from_str::<PipeRequest>(cmd).unwrap(),
+                PipeRequest::Status {
+                    folder_sizes: false
+                } | PipeRequest::Rebuild {
+                    folder_sizes: false,
+                    ..
+                }
+            ));
+        }
+        #[derive(serde::Deserialize)]
+        #[serde(tag = "cmd", rename_all = "snake_case")]
+        enum OldRequest {
+            Status,
+        }
+        let status = serde_json::to_string(&PipeRequest::Status { folder_sizes: true }).unwrap();
+        assert!(matches!(
+            serde_json::from_str::<OldRequest>(&status),
+            Ok(OldRequest::Status)
+        ));
+
         let hb: PipeRequest =
             serde_json::from_str(r#"{"cmd":"heartbeat","idle":true}"#).expect("heartbeat idle");
-        assert!(matches!(hb, PipeRequest::Heartbeat { idle: true }));
+        assert!(matches!(
+            hb,
+            PipeRequest::Heartbeat {
+                idle: true,
+                folder_sizes: false
+            }
+        ));
         let set_idle_raw =
             serde_json::to_string(&PipeRequest::SetIdle { idle: true }).expect("set_idle");
         assert!(matches!(
@@ -404,10 +551,15 @@ mod tests {
             state: "ready".to_owned(),
             indexed_files: 123_456,
             indexed_volumes: vec!["C:\\".to_owned(), "F:\\".to_owned()],
+            resyncing_volumes: None,
+            recovery_revision: None,
+            folder_size_index: None,
             scan_ms: 820.5,
             usn_watching: true,
             error: None,
+            filtered_search: true,
             service_version: Some(service_ipc::BUNDLED_SERVICE_VERSION.to_owned()),
+            service_build: Some(service_ipc::BUNDLED_SERVICE_BUILD),
         };
         let raw_resp = serde_json::to_string(&resp).expect("serialize resp");
         let parsed_resp: PipeResponse = serde_json::from_str(&raw_resp).expect("deserialize resp");

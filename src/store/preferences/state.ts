@@ -84,10 +84,10 @@ export const _knownFoldersMigrated = signal(true);
 export const _customFavorites = signal<FavoriteFolder[]>([]);
 export const _quickAccessSyncStatus = signal<string>("");
 export const _quickAccessSyncing = signal(false);
-export const _quickSearchEnabled = signal(true);
-export const _globalHotkeyEnabled = signal(false);
+// Only profiles that explicitly opted out before search became built in.
+export const _legacySearchOptOut = signal(false);
+export const _launcherEnabled = signal(false);
 export const _globalHotkeyCombo = signal<GlobalHotkeyCombo>("alt+space");
-export const _floatingLauncher = signal(true);
 export const _minimizeToTray = signal(false);
 export const _autostartOpenWindow = signal(false);
 export const _singleWindowMode = signal(false);

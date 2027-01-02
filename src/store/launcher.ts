@@ -1,7 +1,8 @@
 // Listary-style Quick Launcher & ultra-fast NTFS MFT file search store.
 import { captureActionOrigin, showNotice as showToast } from "./actionsCore";
+import { clearFolderSizeCache } from "./folderSizes";
 import { registerTask, type BackgroundTask } from "./backgroundTasks";
-import { batch, Clipboard, computed, signal, Storage } from "nsh";
+import { batch, Clipboard, computed, platform, signal, Storage } from "nsh";
 import { GlobalShortcut, isAvailable as desktopAvailable, Window } from "nsh/desktop";
 import { FileSystem } from "explorer-fs";
 import { OsShell } from "os-shell";
@@ -10,19 +11,20 @@ import { prewarmSystemIconPaths } from "../components/FileEntryIcon";
 import { folderTitleFromPath } from "../format";
 import { localizedQuickAccessLabel, localizedTagLabel, t } from "../i18n";
 import { logWarn } from "../logger";
+import { searchRevision } from "./searchRevision";
 import { searchWithSignal } from "./searchRequest";
 import type { IconName } from "../ui";
 import { allTaggedRecords, isTagColor, tagDef, tagsVersion, tagViewPath } from "./tags";
 import {
+  autoCalculateFolderSizes,
   customFavorites,
   fileTagsEnabled,
-  floatingLauncher,
   globalHotkeyCombo,
-  globalHotkeyEnabled,
+  launcherEnabled,
   quickGridItems,
   quickSearchEnabled,
 } from "./prefs";
-import { focusExplorerWindow, currentWindowId } from "./windows";
+import { focusExplorerWindow } from "./windows";
 import {
   currentPath,
   navigate,
@@ -58,7 +60,7 @@ type GlobalHotkeyErrorState =
 
 const _globalHotkeyError = signal<GlobalHotkeyErrorState | null>(null);
 
-function formatHotkeyLabel(combo: string): string {
+export function formatHotkeyLabel(combo: string): string {
   return combo
     .split("+")
     .map((part) => (part ? `${part[0].toUpperCase()}${part.slice(1)}` : part))
@@ -70,9 +72,22 @@ const idleStatus: IndexStatus = {
   indexedApps: 0, indexedVolumes: [], scanMs: 0, usnWatching: false,
 };
 const _indexStatus = signal<IndexStatus>(idleStatus);
-const _serviceUpdateDismissed = signal(false);
-const _serviceUpdating = signal(false);
-const _indexVersion = signal(0);
+const serviceActions = {
+  install: {
+    label: "launcher.install", progress: "launcher.installing", hint: "launcher.installHint",
+    success: "launcher.installedService",
+  },
+  update: {
+    label: "launcher.update", progress: "launcher.updating", hint: "launcher.updateHint",
+    success: "launcher.updatedService",
+  },
+  repair: {
+    label: "launcher.repair", progress: "launcher.repairing", hint: "launcher.offline",
+    success: "launcher.repairedService",
+  },
+} as const;
+type ServiceAction = (typeof serviceActions)[keyof typeof serviceActions];
+const pendingServiceAction = signal<ServiceAction | null>(null);
 const _launcherFocusSeq = signal(0);
 const _fileSearchPending = signal(false);
 const _asyncFileSearch = signal<{
@@ -182,22 +197,43 @@ function stopStatusPoller() {
   refreshTimer = null;
 }
 
-// Keep a low-frequency watch while a service is installed. Use one outstanding
+// Keep watching local fallback too, so a newly available service updates the UI. Use one outstanding
 // probe at a time, and discard results after a rebuild, setup or teardown.
-function scheduleServiceRefresh() {
-  if (!quickSearchEnabled() || !_indexStatus().serviceInstalled) return;
-  refreshTimer = setTimeout(refreshIndexStatus, 10_000);
+const needsIndex = () => quickSearchEnabled() || autoCalculateFolderSizes();
+
+let retryDelay = 1_000;
+function scheduleServiceRefresh(failed = false) {
+  if (!needsIndex()) return;
+  const status = _indexStatus();
+  const warming = status.serviceConnected && status.mode !== "service";
+  const delay = failed ? retryDelay : warming || status.resyncingVolumes?.length ? 1_000 : status.serviceInstalled ? 10_000 : 30_000;
+  retryDelay = failed ? Math.min(retryDelay * 2, 30_000) : 1_000;
+  refreshTimer = setTimeout(() => void refreshIndexStatus(), delay);
+}
+
+function publishIndexStatus(next: IndexStatus) {
+  const prev = _indexStatus();
+  _indexStatus.set(next);
+  if (prev.mode === next.mode && prev.state === next.state &&
+      (prev.recoveryRevision ?? 0) === (next.recoveryRevision ?? 0) &&
+      prev.indexedVolumes.join() === next.indexedVolumes.join() &&
+      (prev.resyncingVolumes ?? []).join() === (next.resyncingVolumes ?? []).join()) return;
+
+  searchRevision.update((v) => v + 1);
+  // Recomputing the display bundle alone would reuse the last async result.
+  const query = _launcherQuery();
+  if (_launcherOpen() && needsAsyncFileSearch(query)) dispatchAsyncFileSearch(query, 0);
 }
 
 async function refreshIndexStatus(afterSetup = false) {
-  if (refreshInFlight || indexMonitor || (!afterSetup && (_serviceUpdating() || !quickSearchEnabled()))) return;
+  if (refreshInFlight || indexMonitor || (!afterSetup && (serviceUpdating() || !needsIndex()))) return;
   stopStatusPoller();
   const generation = statusGeneration;
   refreshInFlight = true;
   try {
     const next = await QuickSearch.statusAsync();
     if (generation !== statusGeneration) return;
-    if (!quickSearchEnabled()) {
+    if (!needsIndex()) {
       _indexStatus.set({ ...idleStatus, serviceInstalled: next.serviceInstalled });
       return;
     }
@@ -206,20 +242,18 @@ async function refreshIndexStatus(afterSetup = false) {
       pollIndexUntilReady();
       return;
     }
-    const prev = _indexStatus();
-    _indexStatus.set(next);
-    if (prev.mode !== next.mode || prev.state !== next.state) _indexVersion.update((v) => v + 1);
-    if (next.state === "indexing") {
-      pollIndexUntilReady();
-      return;
-    }
+    publishIndexStatus(next);
+    if (next.state === "indexing") pollIndexUntilReady();
+    else scheduleServiceRefresh(next.state === "error");
+    return next;
   } catch (err) {
     if (generation !== statusGeneration) return;
     logWarn("launcher", "Could not refresh search index status", err);
+    scheduleServiceRefresh(true);
+    return;
   } finally {
     if (generation === statusGeneration) refreshInFlight = false;
   }
-  scheduleServiceRefresh();
 }
 
 function pollIndexUntilReady() {
@@ -233,33 +267,23 @@ function pollIndexUntilReady() {
     },
   });
   indexMonitor = task;
-  let receivedStatus = false;
-  let warned = false;
   async function poll() {
     if (task.disposed) return;
     try {
       const snap = await QuickSearch.statusAsync();
       if (task.disposed) return;
-      receivedStatus = true;
-      warned = false;
-      _indexStatus.set(snap);
+      publishIndexStatus(snap);
       if (snap.state !== "indexing") {
-        _indexVersion.update((v) => v + 1);
         task.finish(snap.state === "error" ? "failed" : "completed");
-        scheduleServiceRefresh();
+        scheduleServiceRefresh(snap.state === "error" || snap.state === "idle");
         return;
       }
     } catch (err) {
       if (task.disposed) return;
-      if (!warned) {
-        logWarn("launcher", "Failed to read search index status", err);
-        warned = true;
-      }
-      if (!receivedStatus) {
-        task.finish("failed");
-        scheduleServiceRefresh();
-        return;
-      }
+      logWarn("launcher", "Failed to read search index status", err);
+      task.finish("failed");
+      scheduleServiceRefresh(true);
+      return;
     }
     if (!task.disposed) timer = setTimeout(poll, 300);
   }
@@ -280,20 +304,6 @@ function unregisterActiveGlobalShortcut() {
 
 function focusMainWindow() {
   focusExplorerWindow();
-}
-
-function handleGlobalShortcutPress() {
-  if (desktopAvailable && floatingLauncher()) {
-    toggleLauncher();
-    return;
-  }
-  const activeWin = Window.get(currentWindowId());
-  if (activeWin?.state()?.focused && _launcherOpen()) {
-    closeLauncher();
-    return;
-  }
-  focusExplorerWindow();
-  openLauncher();
 }
 
 function persistMru() {
@@ -380,27 +390,27 @@ void Storage.getItem(MRU_STORAGE_KEY)
   .catch(() => {});
 
 let lifecycleSyncGen = 0;
+let previousMode = -1;
 
-/** Synchronizes background index & optional global hotkey with current user preferences. */
+/** Synchronizes the index independently of the optional launcher. */
 export function syncQuickSearchLifecycle() {
   const enabled = quickSearchEnabled();
-  const hkEnabled = globalHotkeyEnabled();
-  const hkCombo = globalHotkeyCombo();
+  const sizes = autoCalculateFolderSizes();
+  const mode = (enabled ? 1 : 0) | (sizes ? 2 : 0);
+  const changed = previousMode !== mode;
+  previousMode = mode;
+  if (changed) {
+    stopStatusPoller();
+    QuickSearch.configureIndex(enabled, sizes);
+  }
   const syncGen = ++lifecycleSyncGen;
 
   if (!enabled) {
     stopStatusPoller();
-    hotkeySyncEpoch += 1;
-    unregisterActiveGlobalShortcut();
-    cancelFileSearch();
-    QuickSearch.stopIndex();
     queueMicrotask(() => {
       if (syncGen !== lifecycleSyncGen) return;
-      _launcherOpen.set(false);
-      _fileSearchPending.set(false);
-      _asyncFileSearch.set(null);
-      _globalHotkeyError.set(null);
       _indexStatus.set({ ...idleStatus, serviceInstalled: _indexStatus().serviceInstalled });
+      if (sizes) void refreshIndexStatus();
     });
     return;
   }
@@ -408,9 +418,11 @@ export function syncQuickSearchLifecycle() {
   queueMicrotask(() => {
     if (syncGen === lifecycleSyncGen) void refreshIndexStatus();
   });
+}
 
-  // Sync optional desktop global shortcut via native `nsh/desktop` GlobalShortcut.
-  if (hkEnabled) {
+export function syncLauncherShortcut() {
+  if (launcherEnabled()) {
+    const hkCombo = globalHotkeyCombo();
     if (activeGlobalShortcut === hkCombo) return;
     const epoch = ++hotkeySyncEpoch;
     unregisterActiveGlobalShortcut();
@@ -419,7 +431,7 @@ export function syncQuickSearchLifecycle() {
     });
     if (!desktopAvailable) return;
 
-    void GlobalShortcut.register(hkCombo, handleGlobalShortcutPress)
+    void GlobalShortcut.register(hkCombo, toggleLauncher)
       .then((ok) => {
         if (epoch !== hotkeySyncEpoch) {
           if (ok) {
@@ -449,11 +461,12 @@ export function syncQuickSearchLifecycle() {
         }
       });
   } else {
-    hotkeySyncEpoch += 1;
+    const epoch = ++hotkeySyncEpoch;
     unregisterActiveGlobalShortcut();
-    const epoch = hotkeySyncEpoch;
     queueMicrotask(() => {
-      if (epoch === hotkeySyncEpoch) _globalHotkeyError.set(null);
+      if (epoch !== hotkeySyncEpoch) return;
+      _globalHotkeyError.set(null);
+      if (_launcherOpen()) closeLauncher();
     });
   }
 }
@@ -461,8 +474,10 @@ export function syncQuickSearchLifecycle() {
 /** Stops background pollers & releases global shortcuts when the root component unmounts. */
 export function cleanupQuickSearchTimers() {
   lifecycleSyncGen++;
+  previousMode = -1;
+  retryDelay = 1_000;
   serviceOperation++;
-  _serviceUpdating.set(false);
+  pendingServiceAction.set(null);
   stopStatusPoller();
   QuickSearch.stopIndex();
   hotkeySyncEpoch += 1;
@@ -592,8 +607,7 @@ function narrowCachedFileHits(hits: SearchHit[], rawQuery: string): SearchHit[] 
 
 /** Pure computed unified Listary-style search bundle (instant calc/MRU/system commands + off-thread full-disk index). */
 const _launcherSearchBundle = computed<LauncherSearchBundle>(() => {
-  // Depend on indexVersion and mruVersion so results refresh automatically.
-  _indexVersion();
+  searchRevision();
   _mruVersion();
   if (!_launcherOpen()) {
     return { items: [], elapsedMs: 0, totalIndexed: _indexStatus().indexedFiles };
@@ -933,12 +947,26 @@ export const globalHotkeyError = (): string | null => {
   return err.message;
 };
 export const indexStatus = () => _indexStatus();
-export const serviceUpdateDismissed = () => _serviceUpdateDismissed();
-export const serviceUpdating = () => _serviceUpdating();
 
-export function dismissServiceUpdateBanner() {
-  _serviceUpdateDismissed.set(true);
+/** Refresh when the index status card opens between periodic probes. */
+export function refreshIndexMaintenance() {
+  if (needsIndex()) void refreshIndexStatus();
 }
+export const serviceUpdating = () => pendingServiceAction() !== null;
+
+export const indexServiceAction = computed<ServiceAction | null>(() => {
+  const pending = pendingServiceAction();
+  if (pending) return pending;
+  const status = indexStatus();
+  // An idle snapshot has not probed the service. Do not flash an install
+  // button on startup or offer repair during a transient reconnect.
+  if (platform.os !== "windows" || !needsIndex() || status.state === "idle") return null;
+  if (status.serviceUpdateAvailable) return serviceActions.update;
+  if (status.state === "indexing") return null;
+  if (status.serviceConnected && status.state !== "error") return null;
+  return status.serviceInstalled ? serviceActions.repair : serviceActions.install;
+});
+
 export const launcherFocusSeq = () => _launcherFocusSeq();
 export const launcherAwaitingFirstFileResult = () =>
   _fileSearchPending() && _asyncFileSearch() === null;
@@ -954,7 +982,7 @@ export function hasLauncherWindowActivated(): boolean {
  * window has gained focus once for the current opening so it never steals focus back on blur.
  */
 export function ensureLauncherWindowForeground(windowTitle: string): boolean {
-  if (!_launcherOpen() || !desktopAvailable || !floatingLauncher()) return false;
+  if (!_launcherOpen() || !desktopAvailable) return false;
   if (launcherWindowActivated) return true;
   try {
     const win = Window.get("launcher");
@@ -991,14 +1019,14 @@ export function notifyLauncherWindowFocused() {
 
 /** Called when the standalone Quick Launcher native window loses OS focus; auto-closes the popup. */
 export function notifyLauncherWindowBlurred() {
-  if (!_launcherOpen() || !floatingLauncher()) return;
+  if (!_launcherOpen()) return;
   if (!launcherWindowActivated) return;
   if (Date.now() - launcherOpenedAt < 100) return;
   closeLauncher();
 }
 
 export function openLauncher() {
-  if (!quickSearchEnabled()) return;
+  if (!launcherEnabled()) return;
   cancelFileSearch();
   launcherWindowActivated = false;
   launcherOpenedAt = Date.now();
@@ -1016,7 +1044,7 @@ export function openLauncher() {
     _launcherFocusSeq.update((n) => n + 1);
   });
 
-  if (desktopAvailable && floatingLauncher()) {
+  if (desktopAvailable) {
     try {
       Window.get("launcher")?.focus();
     } catch {
@@ -1038,7 +1066,8 @@ export function closeLauncher() {
 }
 
 export function toggleLauncher() {
-  if (desktopAvailable && floatingLauncher()) {
+  if (!launcherEnabled()) return;
+  if (desktopAvailable) {
     const win = Window.get("launcher");
     const isShowing = _launcherOpen() && Boolean(win?.state()?.visible);
     if (isShowing) {
@@ -1090,7 +1119,9 @@ export function activateLauncherItem(reveal = false) {
 }
 
 export function rebuildSearchIndex() {
-  if (!quickSearchEnabled() || _serviceUpdating()) return;
+  if (!needsIndex() || serviceUpdating()) return;
+  if (autoCalculateFolderSizes()) clearFolderSizeCache();
+  _indexStatus.set({ ..._indexStatus(), state: "indexing", usnWatching: false });
   QuickSearch.startIndex([]);
   pollIndexUntilReady();
 }
@@ -1104,18 +1135,12 @@ export function relaunchAsAdminForNtfs() {
   }
 }
 
-export function installIndexService() {
-  void changeIndexService(true);
-}
-
-export function uninstallIndexService() {
-  void changeIndexService(false);
-}
-
 function serviceError(message: string): string {
   if (message.includes("Index service operation cancelled.")) return t("launcher.setupCancelled");
   if (message.includes("VeloFilesIndexService.exe is missing")) return t("launcher.setupMissing");
   if (message.includes("Setup is still running.")) return t("launcher.setupPending");
+  if (message.includes("Index service is incompatible after setup.")) return t("launcher.setupIncompatible");
+  if (message.includes("Index service did not respond after setup.")) return t("launcher.setupUnconfirmed");
   // Exit codes are part of the elevated helper's contract (SetupFailure in service_ipc.rs).
   switch (/\(exit (\d+)\)/.exec(message)?.[1]) {
     case "10": return t("launcher.setupStage");
@@ -1131,38 +1156,32 @@ function serviceError(message: string): string {
   }
 }
 
-async function changeIndexService(install: boolean) {
-  if (_serviceUpdating()) return;
+export async function runIndexServiceAction() {
+  const action = indexServiceAction();
+  if (!action || serviceUpdating()) return;
   const operation = ++serviceOperation;
-  const upgrade = install && _indexStatus().serviceInstalled;
   const origin = captureActionOrigin();
   const notify = (message: string, error = false) => {
     if (_launcherOpen()) showNotice(message);
     else showToast(message, error, origin.ui, { tone: error ? "error" : "info" });
   };
-  _serviceUpdating.set(true);
+  pendingServiceAction.set(action);
   stopStatusPoller();
+  let failure: string | undefined;
   try {
-    notify(t(!install ? "launcher.uninstallingService"
-      : upgrade ? "launcher.updatingService" : "launcher.installingService"));
-    // The elevated helper verifies SCM + pipe readiness (or removal) before exiting.
-    // Building the index itself may take minutes and is tracked separately.
-    if (install) await QuickSearch.installService();
-    else await QuickSearch.uninstallService();
-    if (operation !== serviceOperation) return;
-    _serviceUpdateDismissed.set(false);
-    if (!install && quickSearchEnabled()) QuickSearch.startIndex([]);
-    notify(t(!install ? "launcher.removedService"
-      : upgrade ? "launcher.updatedService" : "launcher.installedService"));
+    await QuickSearch.installService();
   } catch (err) {
     if (operation !== serviceOperation) return;
     logWarn("launcher", "Index service setup did not complete", err);
-    notify(serviceError(err instanceof Error ? err.message : String(err)), true);
-  } finally {
-    if (operation === serviceOperation) {
-      // Also resynchronize after a cancelled UAC prompt or rollback.
-      await refreshIndexStatus(true);
-      if (operation === serviceOperation) _serviceUpdating.set(false);
-    }
+    failure = serviceError(err instanceof Error ? err.message : String(err));
   }
+  if (operation !== serviceOperation) return;
+  // Resync even after cancellation or rollback. Only a fresh session can confirm success.
+  const next = await refreshIndexStatus(true);
+  if (operation !== serviceOperation) return;
+  pendingServiceAction.set(null);
+  if (failure !== undefined) notify(failure, true);
+  else if (next?.serviceUpdateAvailable) notify(t("launcher.setupIncompatible"), true);
+  else if (!next?.serviceConnected || next.state === "error") notify(t("launcher.setupUnconfirmed"), true);
+  else notify(t(action.success));
 }

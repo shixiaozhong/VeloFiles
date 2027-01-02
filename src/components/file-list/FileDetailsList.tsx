@@ -6,6 +6,7 @@ import { FileSystem, type FileEntry } from "explorer-fs";
 import { displayEntryName, formatBytes, formatDate, kindLabel } from "../../format";
 import { t } from "../../i18n";
 import {
+  autoCalculateFolderSizes,
   clearSelection,
   clearTypeAhead,
   dualPaneEnabled,
@@ -46,6 +47,7 @@ import { collectEntriesInRange, prefetchListEntryIcons } from "./listPrefetch";
 
 function sizeLabel(entry: FileEntry) {
   if (!entry.isDir) return formatBytes(entry.size);
+  if (!autoCalculateFolderSizes()) return "—";
   const cached = folderSizeFor(entry.path, entry.modifiedMs);
   if (cached) return formatBytes(cached.bytes);
   return isFolderSizeCalculating(entry.path) ? "…" : "—";

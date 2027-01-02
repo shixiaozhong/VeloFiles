@@ -6,6 +6,9 @@ publish = false
 
 [workspace]
 
+[features]
+service-tests = []
+
 [[bin]]
 name = "VeloFilesIndexService"
 path = "src/bin/velofiles_index_service.rs"
@@ -21,8 +24,11 @@ rayon = "1.12"
 
 [target.'cfg(windows)'.dependencies]
 windows = { version = "0.58", features = [
+  "Wdk_Foundation",
+  "Wdk_Storage_FileSystem",
   "Win32_Foundation",
   "Win32_Security",
+  "Win32_Security_Cryptography",
   "Win32_Security_Authorization",
   "Win32_Storage_FileSystem",
   "Win32_System_Com",

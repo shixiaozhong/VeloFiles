@@ -49,6 +49,9 @@ export function createListVisibility() {
         last = Math.max(last, item.index);
       }
     },
+    each(length: number, visit: (index: number) => void) {
+      for (let i = Math.max(0, first); i <= last && i < length; i++) visit(i);
+    },
     reveal(list: ListRef, index: number) {
       if (index < 0 || (index >= first && index <= last)) return;
       // Before the first report, or if no row fits, align to the start.

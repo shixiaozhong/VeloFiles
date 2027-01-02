@@ -30,9 +30,6 @@ import {
   diskTreeEnabled,
   globalViewMode,
   iconStyle,
-  indexStatus,
-  installIndexService,
-  serviceUpdating,
   languagePref,
   launchAtLogin,
   launchAtLoginBusy,
@@ -48,7 +45,6 @@ import {
   setIconStyle,
   setLanguagePreference,
   setLaunchAtLogin,
-  setQuickSearchEnabled,
   setShowFileExtensions,
   setThemePreference,
   setWindowBackdrop,
@@ -74,7 +70,7 @@ import {
   Text,
   type IconName,
 } from "../ui";
-import { formatIndexSummary, OptionChip, SettingInfo } from "./settings/settingsShared";
+import { OptionChip, SettingInfo } from "./settings/settingsShared";
 
 type OnboardingStepId = "welcome" | "appearance" | "browsing" | "tools" | "shortcuts";
 
@@ -847,51 +843,11 @@ export function OnboardingModal() {
                           {t("settings.launcher.title")}
                         </Text>
                         <Text variant="detail" class="text-muted-foreground">
-                          {t("onboarding.tools.searchDesc")}
+                          {quickSearchEnabled() ? t("onboarding.tools.searchDesc") : t("settings.launcher.legacyOff")}
                         </Text>
                       </View>
                     </View>
-                    <Switch
-                      testID="onboarding-quick-search-switch"
-                      checked={quickSearchEnabled()}
-                      onCheckedChange={(checked) => setQuickSearchEnabled(checked)}
-                      accessibilityLabel={t("settings.launcher.enableA11y")}
-                    />
                   </View>
-
-                  <If when={quickSearchEnabled()}>
-                    <View class="flex-row items-center justify-between gap-3 border-t border-border/60 pt-3">
-                      <Text variant="detail" class="flex-1 text-muted-foreground">
-                        {formatIndexSummary()}
-                      </Text>
-                      <If
-                        when={indexStatus().serviceInstalled}
-                        else={
-                          <CompactButton
-                            testID="onboarding-install-service-btn"
-                            disabled={serviceUpdating()}
-                            accessibilityLabel={t("launcher.installServiceA11y")}
-                            onPress={installIndexService}
-                            kind="action"
-                            class="h-8 shrink-0 flex-row items-center gap-1.5 border px-3"
-                          >
-                            <Icon name="shield" size={13} tone="primary" />
-                            <Text variant="control" class="font-medium text-primary">
-                              {t("launcher.installService")}
-                            </Text>
-                          </CompactButton>
-                        }
-                      >
-                        <Badge
-                          label={
-                            indexStatus().serviceConnected
-                              ? t("settings.launcher.serviceActive")
-                              : t("onboarding.tools.serviceInstalledBadge")
-                          }
-                        />
-                      </If>
-                    </View>
-                  </If>
                 </View>
 
                 {/* DiskTree */}

@@ -14,8 +14,7 @@ export async function relaunchOnWindows(app: Awaited<ReturnType<typeof open>>, a
 export async function enterFolder(app: Awaited<ReturnType<typeof open>>, path: string) {
   await app.keyboard.press("mod+l");
   await app.waitFor("id:path-input");
-  await app.keyboard.press("mod+a");
-  await app.keyboard.press("backspace");
+  await app.clear("id:path-input");
   await app.type("id:path-input", path);
   await app.keyboard.press("enter");
 }

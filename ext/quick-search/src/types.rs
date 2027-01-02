@@ -1,5 +1,44 @@
 use nsh_core::prelude::*;
 
+/// Opaque per-volume checkpoint and invalidation keys, never file sizes.
+#[derive(Debug, Clone, Default, JsObject, serde::Serialize, serde::Deserialize)]
+pub struct FolderSizeChanges {
+    /// Empty if this volume cannot be tracked.
+    pub cursor: String,
+    pub reset: bool,
+    pub keys: Vec<String>,
+    pub subtrees: Vec<String>,
+    #[serde(default)]
+    pub mft_ready: bool,
+}
+
+#[derive(Debug, Clone, Default, JsObject)]
+pub struct IndexedFolderBatch {
+    pub totals: Vec<IndexedFolderTotal>,
+    pub deferred: Vec<String>,
+    pub checks: u32,
+    pub rechecked: u32,
+    pub denied: u32,
+    pub unavailable: u32,
+    pub check_ms: f64,
+}
+
+#[derive(Debug, Clone, JsObject)]
+pub struct IndexedFolderTotal {
+    pub path: String,
+    pub bytes: f64,
+    pub file_count: u32,
+}
+
+/// Drive roots grouped by the live size table state, independent of name indexing.
+#[derive(Debug, Clone, Default, PartialEq, JsObject, serde::Serialize, serde::Deserialize)]
+pub struct FolderSizeIndexStatus {
+    pub ready: Vec<String>,
+    pub building: Vec<String>,
+    pub pending: Vec<String>,
+    pub scan: Vec<String>,
+}
+
 /// Current state of the background quick-search index and app launcher.
 #[derive(Debug, Clone, PartialEq, JsObject)]
 pub struct IndexStatus {
@@ -21,6 +60,12 @@ pub struct IndexStatus {
     pub indexed_apps: u32,
     /// Indexed volume roots or directory roots (e.g. `["C:\\", "D:\\"]`).
     pub indexed_volumes: Vec<String>,
+    /// Temporarily excluded until a fresh journal checkpoint is available.
+    pub resyncing_volumes: Option<Vec<String>>,
+    /// Completed drive recoveries in this search generation.
+    pub recovery_revision: Option<u32>,
+    /// Absent when disabled, using user-folder fallback, or connected to a legacy service.
+    pub folder_size_index: Option<FolderSizeIndexStatus>,
     /// Elapsed time (ms) of the last completed full index scan.
     pub scan_ms: f64,
     /// Whether real-time NTFS USN Journal incremental monitoring is active.

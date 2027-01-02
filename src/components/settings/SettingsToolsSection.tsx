@@ -1,3 +1,4 @@
+import { IndexMaintenance } from "./IndexMaintenance";
 import { CompactButton } from "../../ui/Button";
 // Quick Launcher & Search and Disk Space Analyzer (DiskTree) settings sections.
 import { View } from "nsh";
@@ -11,18 +12,14 @@ import {
   diskTreeShowHidden,
   diskTreeSort,
   diskTreeWorkerPreset,
-  floatingLauncher,
+  formatHotkeyLabel,
   getAvailableDiskTreeWorkerPresets,
   globalHotkeyCombo,
-  globalHotkeyEnabled,
+  launcherEnabled,
   globalHotkeyError,
-  indexStatus,
-  installIndexService,
   quickSearchEnabled,
-  rebuildSearchIndex,
   resolveDiskTreeWorkers,
   resolveEffectiveDiskTreeWorkerPreset,
-  serviceUpdating,
   setDiskTreeApparentSize,
   setDiskTreeDepth,
   setDiskTreeEnabled,
@@ -30,11 +27,8 @@ import {
   setDiskTreeShowHidden,
   setDiskTreeSort,
   setDiskTreeWorkerPreset,
-  setFloatingLauncher,
   setGlobalHotkeyCombo,
-  setGlobalHotkeyEnabled,
-  setQuickSearchEnabled,
-  uninstallIndexService,
+  setLauncherEnabled,
   type DiskTreeMetric,
   type DiskTreeSort,
   type DiskTreeWorkerPreset,
@@ -43,19 +37,52 @@ import {
 import { Switch, Badge, Icon, Separator, Text } from "../../ui";
 import {
   DISK_TREE_KEYWORDS,
-  formatIndexSummary,
   OptionChip,
   SettingCard,
   SETTINGS_KEYWORDS,
   type ShowCardFn,
 } from "./settingsShared";
 
-const HOTKEY_OPTIONS: { id: GlobalHotkeyCombo; label: string }[] = [
-  { id: "alt+space", label: "Alt+Space" },
-  { id: "ctrl+shift+space", label: "Ctrl+Shift+Space" },
-  { id: "ctrl+alt+space", label: "Ctrl+Alt+Space" },
-  { id: "alt+q", label: "Alt+Q" },
-];
+const HOTKEY_OPTIONS: GlobalHotkeyCombo[] = ["alt+space", "ctrl+shift+space", "ctrl+alt+space", "alt+q"];
+
+function QuickLauncherSettings() {
+  return (
+    <SettingCard
+      testID="quick-launcher-settings"
+      title={t("settings.launcher.groupTitle")}
+      description={t("settings.launcher.launcherDesc")}
+      right={
+        <Switch
+          checked={launcherEnabled()}
+          onCheckedChange={setLauncherEnabled}
+          accessibilityLabel={t("settings.launcher.enableLauncher")}
+        />
+      }
+    >
+      <If when={launcherEnabled()}>
+        <View class="gap-2 border-t border-border pt-3">
+          <Text variant="detail" class="font-medium text-muted-foreground">{t("settings.launcher.hotkeyTitle")}</Text>
+          <View class="flex-row flex-wrap gap-2">
+            <Each of={HOTKEY_OPTIONS} key={(id) => id}>
+              {(id) => (
+                <OptionChip
+                  label={formatHotkeyLabel(id())}
+                  a11y={t("settings.launcher.hotkeyOptionA11y", { label: formatHotkeyLabel(id()) })}
+                  selected={globalHotkeyCombo() === id()}
+                  onPress={() => setGlobalHotkeyCombo(id())}
+                  fitLabel
+                />
+              )}
+            </Each>
+          </View>
+          <If when={globalHotkeyError()}>
+            {(err) => <Text variant="detail" class="text-destructive">{err()}</Text>}
+          </If>
+        </View>
+      </If>
+    </SettingCard>
+  );
+}
 
 const DISK_TREE_METRIC_OPTIONS: { id: DiskTreeMetric; label: () => string }[] = [
   { id: "size", label: () => t("diskTree.metricSize") },
@@ -81,136 +108,10 @@ export function SettingsToolsSection(props: { showCard: ShowCardFn; cpuCount: nu
       {/* === Search & Launcher Cards === */}
       <If when={props.showCard("launcher", SETTINGS_KEYWORDS.launcher)}>
         <View class="gap-4">
-          <SettingCard
-            title={t("settings.launcher.title")}
-            description={t("settings.launcher.desc")}
-            right={
-              <Switch
-                checked={quickSearchEnabled()}
-                onCheckedChange={(checked) => setQuickSearchEnabled(checked)}
-                accessibilityLabel={t("settings.launcher.enableA11y")}
-              />
-            }
-          >
-            <If when={quickSearchEnabled()}>
-              <View class="gap-3 border-t border-border pt-3">
-                <View class="flex-row items-center justify-between gap-2">
-                  <Text variant="detail" class="flex-1 text-muted-foreground">{formatIndexSummary()}</Text>
-                  <If when={indexStatus().serviceConnected}>
-                    <Badge label={t("settings.launcher.serviceActive")} />
-                  </If>
-                </View>
-
-                <View class="flex-row flex-wrap gap-2">
-                  <CompactButton
-                    accessibilityLabel={t("launcher.rebuildIndexA11y")}
-                    disabled={serviceUpdating() || indexStatus().state === "indexing"}
-                    onPress={rebuildSearchIndex}
-                    class="h-8 min-w-[140px] flex-1 flex-row items-center justify-center gap-1.5 border px-3"
-                  >
-                    <Icon name="refresh-cw" size={13} tone="muted" class="shrink-0" />
-                    <Text class="truncate text-foreground">{t("launcher.rebuildIndex")}</Text>
-                  </CompactButton>
-                  <If when={!indexStatus().serviceInstalled}>
-                    <CompactButton
-                      accessibilityLabel={t("launcher.installServiceA11y")}
-                      disabled={serviceUpdating()}
-                      onPress={installIndexService}
-                      kind="action"
-                      class="h-8 min-w-[140px] flex-1 flex-row items-center justify-center gap-1.5 border px-3"
-                    >
-                      <Icon name="shield" size={13} tone="primary" class="shrink-0" />
-                      <Text variant="control" class="truncate font-medium text-primary">
-                        {t("launcher.installService")}
-                      </Text>
-                    </CompactButton>
-                  </If>
-                  <If when={indexStatus().serviceInstalled && indexStatus().serviceUpdateAvailable}>
-                    <CompactButton
-                      testID="settings-update-service-btn"
-                      disabled={serviceUpdating()}
-                      accessibilityLabel={t("launcher.updateServiceA11y")}
-                      onPress={installIndexService}
-                      kind="action"
-                      class="h-8 min-w-[140px] flex-1 flex-row items-center justify-center gap-1.5 border px-3"
-                    >
-                      <Icon name="download" size={13} tone="primary" class="shrink-0" />
-                      <Text variant="control" class="truncate font-medium text-primary">
-                        {serviceUpdating() ? t("launcher.updatingServiceBtn") : t("launcher.updateService")}
-                      </Text>
-                    </CompactButton>
-                  </If>
-                  <If when={indexStatus().serviceInstalled}>
-                    <CompactButton
-                      accessibilityLabel={t("settings.launcher.uninstallServiceA11y")}
-                      disabled={serviceUpdating()}
-                      onPress={uninstallIndexService}
-                      class="h-8 min-w-[140px] flex-1 flex-row items-center justify-center gap-1.5 border px-3"
-                    >
-                      <Icon name="trash-2" size={13} tone="destructive" class="shrink-0" />
-                      <Text class="truncate text-foreground">
-                        {t("settings.launcher.uninstallService")}
-                      </Text>
-                    </CompactButton>
-                  </If>
-                </View>
-                <If when={indexStatus().serviceInstalled && indexStatus().serviceUpdateAvailable}>
-                  <Text variant="detail" class="text-muted-foreground">
-                    {t("launcher.updateServiceHint")}
-                  </Text>
-                </If>
-              </View>
-            </If>
-          </SettingCard>
+          <IndexMaintenance />
 
           <If when={quickSearchEnabled()}>
-            <SettingCard
-              title={t("settings.launcher.floatingTitle")}
-              description={t("settings.launcher.floatingDesc")}
-              right={
-                <Switch
-                  checked={floatingLauncher()}
-                  onCheckedChange={(checked) => setFloatingLauncher(checked)}
-                  accessibilityLabel={t("settings.launcher.floatingA11y")}
-                />
-              }
-            />
-
-            <SettingCard
-              title={t("settings.launcher.hotkeyTitle")}
-              description={
-                floatingLauncher()
-                  ? t("settings.launcher.hotkeyDescFloating")
-                  : t("settings.launcher.hotkeyDescMain")
-              }
-              right={
-                <Switch
-                  checked={globalHotkeyEnabled()}
-                  onCheckedChange={(checked) => setGlobalHotkeyEnabled(checked)}
-                  accessibilityLabel={t("settings.launcher.hotkeyA11y")}
-                />
-              }
-            >
-              <If when={globalHotkeyEnabled()}>
-                <View class="gap-2 border-t border-border pt-3">
-                  <View class="flex-row flex-wrap gap-2">
-                    <Each of={HOTKEY_OPTIONS} key={(h) => h.id}>
-                      {(opt) => (
-                        <OptionChip
-                          label={opt().label}
-                          a11y={t("settings.launcher.hotkeyOptionA11y", { label: opt().label })}
-                          selected={globalHotkeyCombo() === opt().id}
-                          onPress={() => setGlobalHotkeyCombo(opt().id)}
-                        />
-                      )}
-                    </Each>
-                  </View>
-                  <If when={globalHotkeyError()}>
-                    {(err) => <Text variant="detail" class="text-destructive">{err()}</Text>}
-                  </If>
-                </View>
-              </If>
-            </SettingCard>
+            <QuickLauncherSettings />
           </If>
         </View>
       </If>

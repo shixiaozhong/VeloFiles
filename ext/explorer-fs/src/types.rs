@@ -273,6 +273,8 @@ pub struct FolderSizeEntry {
     pub bytes: f64,
     /// Recursive count of regular files inside the directory.
     pub file_count: u32,
+    /// Only a lower bound when any requested directory or entry could not be read.
+    pub incomplete: bool,
 }
 
 /// Live progress and newly finished entries for a background folder-size calculation job.

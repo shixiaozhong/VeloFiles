@@ -1,33 +1,26 @@
 import type { GlobalHotkeyCombo } from "./model";
 import {
-  _quickSearchEnabled,
-  _globalHotkeyEnabled,
+  _legacySearchOptOut,
+  _launcherEnabled,
   _globalHotkeyCombo,
-  _floatingLauncher,
 } from "./state";
 import { persistPrefs } from "./persistence";
 
-export const quickSearchEnabled = () => _quickSearchEnabled();
-export const globalHotkeyEnabled = () => _globalHotkeyEnabled();
+export const quickSearchEnabled = () => !_legacySearchOptOut();
+export const launcherEnabled = () => quickSearchEnabled() && _launcherEnabled();
 export const globalHotkeyCombo = () => _globalHotkeyCombo();
-export const floatingLauncher = () => _floatingLauncher();
 
-export function setQuickSearchEnabled(enabled: boolean) {
-  _quickSearchEnabled.set(enabled);
+export function enableBuiltInSearch() {
+  _legacySearchOptOut.set(false);
   persistPrefs();
 }
 
-export function setGlobalHotkeyEnabled(enabled: boolean) {
-  _globalHotkeyEnabled.set(enabled);
+export function setLauncherEnabled(enabled: boolean) {
+  _launcherEnabled.set(enabled);
   persistPrefs();
 }
 
 export function setGlobalHotkeyCombo(combo: GlobalHotkeyCombo) {
   _globalHotkeyCombo.set(combo);
-  persistPrefs();
-}
-
-export function setFloatingLauncher(enabled: boolean) {
-  _floatingLauncher.set(enabled);
   persistPrefs();
 }

@@ -12,6 +12,7 @@ mod folder_size;
 mod hardlink;
 mod ops;
 mod properties;
+mod size_cache;
 mod transfer;
 mod types;
 mod watch;
@@ -750,6 +751,36 @@ impl FileSystem {
     /// Starts an asynchronous recursive size calculation job for `paths` and returns its `job_id`.
     pub fn start_folder_size_job(paths: Vec<String>) -> u32 {
         folder_size::start_folder_size_job(paths)
+    }
+
+    /// Called only after synchronizing an indexed NTFS volume.
+    pub fn start_indexed_folder_size_job(paths: Vec<String>) -> u32 {
+        folder_size::start_job(paths, true)
+    }
+
+    /// Evict local mutations and forced refreshes from the subtree cache.
+    pub fn forget_folder_sizes(paths: Vec<String>) {
+        size_cache::forget(paths);
+    }
+
+    /// Apply the index invalidations off the UI thread, including displayed totals.
+    pub async fn apply_folder_size_changes(
+        root: String,
+        reset: bool,
+        keys: Vec<String>,
+        subtrees: Vec<String>,
+        displayed: Vec<String>,
+    ) -> Result<Vec<String>, String> {
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            blocking(move || size_cache::apply(root, reset, keys, subtrees, displayed))
+                .await
+                .map_err(|e| e.to_string())
+        }
+        #[cfg(target_arch = "wasm32")]
+        {
+            Ok(size_cache::apply(root, reset, keys, subtrees, displayed))
+        }
     }
 
     /// Notify the sole reader when results arrive or scanning finishes. Read the

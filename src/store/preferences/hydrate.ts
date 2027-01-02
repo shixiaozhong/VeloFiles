@@ -59,6 +59,7 @@ export const prefsHydrated: Promise<void> = Promise.all([
     }
     const saved = JSON.parse(raw) as SavedPrefs;
     retainLegacyPreferences(saved);
+    let saveMigration = false;
     batch(() => {
       if (typeof saved.onboardingCompleted === "boolean") {
         state._onboardingCompleted.set(saved.onboardingCompleted);
@@ -187,16 +188,13 @@ export const prefsHydrated: Promise<void> = Promise.all([
           state._customFavorites.set(reconciled.favorites);
         }
         state._knownFoldersMigrated.set(reconciled.knownFoldersMigrated);
-        if (reconciled.changed) {
-          persistPrefs();
-        }
+        saveMigration = reconciled.changed;
       }
-      if (typeof saved.quickSearchEnabled === "boolean") {
-        state._quickSearchEnabled.set(saved.quickSearchEnabled);
-      }
-      if (typeof saved.globalHotkeyEnabled === "boolean") {
-        state._globalHotkeyEnabled.set(saved.globalHotkeyEnabled);
-      }
+      state._legacySearchOptOut.set(saved.quickSearchEnabled === false);
+      // Only migrate an active global shortcut. An old window style must never claim a key.
+      state._launcherEnabled.set(saved.quickSearchEnabled !== false && (
+        typeof saved.launcherEnabled === "boolean" ? saved.launcherEnabled : saved.globalHotkeyEnabled === true
+      ));
       if (
         saved.globalHotkeyCombo === "alt+space" ||
         saved.globalHotkeyCombo === "ctrl+shift+space" ||
@@ -204,9 +202,6 @@ export const prefsHydrated: Promise<void> = Promise.all([
         saved.globalHotkeyCombo === "alt+q"
       ) {
         state._globalHotkeyCombo.set(saved.globalHotkeyCombo);
-      }
-      if (typeof saved.floatingLauncher === "boolean") {
-        state._floatingLauncher.set(saved.floatingLauncher);
       }
       if (typeof saved.minimizeToTray === "boolean") {
         state._minimizeToTray.set(saved.minimizeToTray);
@@ -380,6 +375,8 @@ export const prefsHydrated: Promise<void> = Promise.all([
         );
       }
     });
+    // A migration write must include the stored opt-out and all later fields.
+    if (saveMigration) persistPrefs();
     applyAppearance(state._themePref(), state._accentColor(), state._fontFamilyPref());
     if (isLanguagePreference(saved.language)) {
       applyLanguagePreference(saved.language);

@@ -19,7 +19,6 @@ import {
 import { folderTitleFromPath, formatBytes } from "../src/format";
 import {
   clearPinnedShellVerbs,
-  drives,
   gridSizeForPath,
   movePinnedShellVerb,
   pinnedShellVerbs,
@@ -887,14 +886,24 @@ test("context menu shows quick-action bar, type-specific actions, and More optio
 });
 
 test("Sidebar This PC rows fill full row height and never drop rapid back-and-forth edge clicks", async () => {
-  const app = await open(APP_ENTRY, DESKTOP);
+  // Share a single reading with the app. Free space can change between
+  // navigation and hover, and live capacity refresh has its own test below.
+  const driveList = OsShell.drives();
+  expect(driveList.length).toBeGreaterThan(0);
+  const app = await open(APP_ENTRY, {
+    ...DESKTOP,
+    modules: {
+      "os-shell": {
+        "OsShell.drives": () => driveList,
+        "OsShell.drivesAsync": () => driveList,
+      },
+    },
+  });
   await app.waitFor("App.tsx");
   await app.waitFor("id:sidebar-this-pc");
 
   const home = FileSystem.homeDir();
   const homeName = home.replace(/[\\/]+$/, "").split(/[\\/]/).pop() || "Home";
-  const driveList = drives();
-  expect(driveList.length).toBeGreaterThan(0);
 
   const homeSel = `id:sidebar-this-pc >> label:${homeName}`;
   const firstDrive = driveList[0];

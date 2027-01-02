@@ -438,6 +438,14 @@ function Update-VeloFilesInnoScript([string]$IssPath, [string]$AppId) {
     $raw = [regex]::Replace($raw, $stepAnchorPattern, $hookLines + "`$1", 1)
   }
 
+  if (-not $raw.Contains('procedure VeloFilesIndexInstalled(')) {
+    $anchor = "procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);"
+    if (-not $raw.Contains($anchor)) { throw 'Missing uninstall event in NSH template.' }
+    $release = (Get-Content -LiteralPath (Join-Path $repoRoot "ext/quick-search/service-release.txt") -Raw).Trim()
+    if ($release -notmatch '^\d+\.\d+\.\d+/[1-9]\d*$') { throw 'Invalid index service release identifier.' }
+    $indexCode = [System.IO.File]::ReadAllText((Join-Path $PSScriptRoot "index-service.iss"))
+    $raw = $raw.Replace($anchor, $indexCode.Replace('@RELEASE@', "service-$release") + $nl + $anchor)
+  }
   [System.IO.File]::WriteAllText($IssPath, $raw, $utf8WithBom)
 }
 

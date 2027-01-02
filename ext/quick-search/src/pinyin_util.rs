@@ -16,7 +16,7 @@ pub fn has_cjk(s: &str) -> bool {
 /// Non-CJK ASCII alphanumeric characters are preserved inline so mixed names like
 /// `"2026展会Model"` produce `"2026zhmodel"`. Returns `None` when `s` has no CJK characters.
 pub fn pinyin_initials(s: &str) -> Option<Box<str>> {
-    if !has_cjk(s) {
+    if s.is_ascii() || !has_cjk(s) {
         return None;
     }
     let mut out = String::with_capacity(s.len());
@@ -39,7 +39,7 @@ pub fn pinyin_initials(s: &str) -> Option<Box<str>> {
 /// Computes full lowercase Chinese pinyin string (no tones/spaces) for `s`.
 /// Only called lazily for candidate refinement or small app lists.
 pub fn pinyin_full(s: &str) -> Option<Box<str>> {
-    if !has_cjk(s) {
+    if s.is_ascii() || !has_cjk(s) {
         return None;
     }
     let mut out = String::with_capacity(s.len() * 2);
