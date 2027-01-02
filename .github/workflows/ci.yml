@@ -50,7 +50,7 @@ jobs:
             .nsh/rust/description.json
             .nsh/rust-describe/.built
             .nsh/rust-describe/description.json
-          key: ${{ runner.os }}-ci-x64-v2-${{ env.NSH_VERSION }}-${{ hashFiles('nsh.json', 'nsh.lock', 'official-keys.json', 'plugin-registry.json', 'sdk/manifest.schema.json', 'ext/**/Cargo.lock', 'ext/**/Cargo.toml', 'sdk/rust/**/Cargo.toml') }}-${{ hashFiles('ext/**/src/**', 'ext/**/build.rs', 'sdk/rust/**/src/**') }}
+          key: ${{ runner.os }}-ci-x64-v2-${{ env.NSH_VERSION }}-${{ hashFiles('nsh.json', 'nsh.lock', 'official-keys.json', 'plugin-registry.json', 'sdk/manifest.schema.json', 'ext/**/Cargo.lock', 'ext/**/Cargo.toml', 'sdk/rust/**/Cargo.toml') }}
           restore-keys: |
             ${{ runner.os }}-ci-x64-v2-${{ env.NSH_VERSION }}-${{ hashFiles('nsh.json', 'nsh.lock', 'official-keys.json', 'plugin-registry.json', 'sdk/manifest.schema.json', 'ext/**/Cargo.lock', 'ext/**/Cargo.toml', 'sdk/rust/**/Cargo.toml') }}-
             ${{ runner.os }}-ci-x64-v2-${{ env.NSH_VERSION }}-
@@ -99,6 +99,10 @@ jobs:
             nsh test $suite
             if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           }
+
+      - name: Trim PDB debug symbols before saving cache
+        if: ${{ !cancelled() && steps.build-cache.outputs.cache-hit != 'true' && steps.build-cache.outputs.cache-primary-key != '' }}
+        run: Get-ChildItem target -Filter '*.pdb' -Recurse -File -ErrorAction SilentlyContinue | Remove-Item -Force -ErrorAction SilentlyContinue
 
       - name: Save Rust & NSH build cache
         if: ${{ !cancelled() && steps.build-cache.outputs.cache-hit != 'true' && steps.build-cache.outputs.cache-primary-key != '' }}
@@ -153,7 +157,7 @@ jobs:
             .nsh/rust/description.json
             .nsh/rust-describe/.built
             .nsh/rust-describe/description.json
-          key: ${{ runner.os }}-ci-x64-v2-${{ env.NSH_VERSION }}-${{ hashFiles('nsh.json', 'nsh.lock', 'official-keys.json', 'plugin-registry.json', 'sdk/manifest.schema.json', 'ext/**/Cargo.lock', 'ext/**/Cargo.toml', 'sdk/rust/**/Cargo.toml') }}-${{ hashFiles('ext/**/src/**', 'ext/**/build.rs', 'sdk/rust/**/src/**') }}
+          key: ${{ runner.os }}-ci-x64-v2-${{ env.NSH_VERSION }}-${{ hashFiles('nsh.json', 'nsh.lock', 'official-keys.json', 'plugin-registry.json', 'sdk/manifest.schema.json', 'ext/**/Cargo.lock', 'ext/**/Cargo.toml', 'sdk/rust/**/Cargo.toml') }}
           restore-keys: |
             ${{ runner.os }}-ci-x64-v2-${{ env.NSH_VERSION }}-${{ hashFiles('nsh.json', 'nsh.lock', 'official-keys.json', 'plugin-registry.json', 'sdk/manifest.schema.json', 'ext/**/Cargo.lock', 'ext/**/Cargo.toml', 'sdk/rust/**/Cargo.toml') }}-
             ${{ runner.os }}-ci-x64-v2-${{ env.NSH_VERSION }}-
@@ -231,6 +235,10 @@ jobs:
       - name: Verify startup, navigation and file operations without plugins
         run: ./tests/core-only.ps1
 
+      - name: Trim PDB debug symbols before saving cache
+        if: ${{ !cancelled() && steps.core-cache.outputs.cache-hit != 'true' && steps.core-cache.outputs.cache-primary-key != '' }}
+        run: Get-ChildItem .nsh/core-only/target -Filter '*.pdb' -Recurse -File -ErrorAction SilentlyContinue | Remove-Item -Force -ErrorAction SilentlyContinue
+
       - name: Save core-only Rust & NSH build cache
         if: ${{ !cancelled() && steps.core-cache.outputs.cache-hit != 'true' && steps.core-cache.outputs.cache-primary-key != '' }}
         uses: actions/cache/save@v4
@@ -271,7 +279,7 @@ jobs:
             target/describe
             .nsh/rust-describe/.built
             .nsh/rust-describe/description.json
-          key: ${{ runner.os }}-ci-arm64-v2-${{ env.NSH_VERSION }}-${{ hashFiles('nsh.json', 'nsh.lock', 'official-keys.json', 'plugin-registry.json', 'sdk/manifest.schema.json', 'ext/**/Cargo.lock', 'ext/**/Cargo.toml', 'sdk/rust/**/Cargo.toml') }}-${{ hashFiles('ext/**/src/**', 'ext/**/build.rs', 'sdk/rust/**/src/**') }}
+          key: ${{ runner.os }}-ci-arm64-v2-${{ env.NSH_VERSION }}-${{ hashFiles('nsh.json', 'nsh.lock', 'official-keys.json', 'plugin-registry.json', 'sdk/manifest.schema.json', 'ext/**/Cargo.lock', 'ext/**/Cargo.toml', 'sdk/rust/**/Cargo.toml') }}
           restore-keys: |
             ${{ runner.os }}-ci-arm64-v2-${{ env.NSH_VERSION }}-${{ hashFiles('nsh.json', 'nsh.lock', 'official-keys.json', 'plugin-registry.json', 'sdk/manifest.schema.json', 'ext/**/Cargo.lock', 'ext/**/Cargo.toml', 'sdk/rust/**/Cargo.toml') }}-
             ${{ runner.os }}-ci-arm64-v2-${{ env.NSH_VERSION }}-
@@ -291,6 +299,10 @@ jobs:
           nsh check
           nsh build
           cargo check --manifest-path "ext/quick-search/Cargo.toml" --bin "VeloFilesIndexService"
+
+      - name: Trim PDB debug symbols before saving cache
+        if: ${{ !cancelled() && steps.arm64-cache.outputs.cache-hit != 'true' && steps.arm64-cache.outputs.cache-primary-key != '' }}
+        run: Get-ChildItem target -Filter '*.pdb' -Recurse -File -ErrorAction SilentlyContinue | Remove-Item -Force -ErrorAction SilentlyContinue
 
       - name: Save ARM64 Rust & NSH build cache
         if: ${{ !cancelled() && steps.arm64-cache.outputs.cache-hit != 'true' && steps.arm64-cache.outputs.cache-primary-key != '' }}

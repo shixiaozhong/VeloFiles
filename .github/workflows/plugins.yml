@@ -60,6 +60,10 @@ jobs:
       - name: Check SDK, contracts, translations and native workers
         run: ./tests/check.ps1
 
+      - name: Trim PDB debug symbols before saving cache
+        if: ${{ !cancelled() && steps.sdk-cache.outputs.cache-hit != 'true' && steps.sdk-cache.outputs.cache-primary-key != '' }}
+        run: Get-ChildItem .nsh/sdk-rust-target -Filter '*.pdb' -Recurse -File -ErrorAction SilentlyContinue | Remove-Item -Force -ErrorAction SilentlyContinue
+
       - name: Save plugin SDK Rust cache
         if: ${{ !cancelled() && steps.sdk-cache.outputs.cache-hit != 'true' && steps.sdk-cache.outputs.cache-primary-key != '' }}
         uses: actions/cache/save@v4
@@ -111,6 +115,10 @@ jobs:
 
       - name: Test real Windows NSH extension loading
         run: ./tests/windows-extensions.ps1
+
+      - name: Trim PDB debug symbols before saving cache
+        if: ${{ !cancelled() && steps.loader-cache.outputs.cache-hit != 'true' && steps.loader-cache.outputs.cache-primary-key != '' }}
+        run: Get-ChildItem .nsh/ui-test/target -Filter '*.pdb' -Recurse -File -ErrorAction SilentlyContinue | Remove-Item -Force -ErrorAction SilentlyContinue
 
       - name: Save Windows extension loader Rust cache
         if: ${{ !cancelled() && steps.loader-cache.outputs.cache-hit != 'true' && steps.loader-cache.outputs.cache-primary-key != '' }}
@@ -178,6 +186,10 @@ jobs:
 
       - name: Exercise signed plugins against the current host
         run: ./tests/integration.ps1 -SignedStage .nsh/signed
+
+      - name: Trim PDB debug symbols before saving cache
+        if: ${{ !cancelled() && ((steps.plugin-native-cache.outputs.cache-hit != 'true' && steps.plugin-native-cache.outputs.cache-primary-key != '') || (steps.integration-cache.outputs.cache-hit != 'true' && steps.integration-cache.outputs.cache-primary-key != '')) }}
+        run: Get-ChildItem .nsh/integration/target,.nsh/ci-plugin-native,.nsh/ci-signer-target -Filter '*.pdb' -Recurse -File -ErrorAction SilentlyContinue | Remove-Item -Force -ErrorAction SilentlyContinue
 
       - name: Save signed plugin native build cache
         if: ${{ !cancelled() && steps.plugin-native-cache.outputs.cache-hit != 'true' && steps.plugin-native-cache.outputs.cache-primary-key != '' }}

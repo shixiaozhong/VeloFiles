@@ -120,7 +120,7 @@ jobs:
             .nsh/rust/description.json
             .nsh/rust-describe/.built
             .nsh/rust-describe/description.json
-          key: ${{ runner.os }}-ci-${{ matrix.arch }}-v2-${{ env.NSH_VERSION }}-${{ hashFiles('nsh.json', 'nsh.lock', 'official-keys.json', 'plugin-registry.json', 'sdk/manifest.schema.json', 'ext/**/Cargo.lock', 'ext/**/Cargo.toml', 'sdk/rust/**/Cargo.toml') }}-${{ hashFiles('ext/**/src/**', 'ext/**/build.rs', 'sdk/rust/**/src/**') }}
+          key: ${{ runner.os }}-ci-${{ matrix.arch }}-v2-${{ env.NSH_VERSION }}-${{ hashFiles('nsh.json', 'nsh.lock', 'official-keys.json', 'plugin-registry.json', 'sdk/manifest.schema.json', 'ext/**/Cargo.lock', 'ext/**/Cargo.toml', 'sdk/rust/**/Cargo.toml') }}
           restore-keys: |
             ${{ runner.os }}-ci-${{ matrix.arch }}-v2-${{ env.NSH_VERSION }}-${{ hashFiles('nsh.json', 'nsh.lock', 'official-keys.json', 'plugin-registry.json', 'sdk/manifest.schema.json', 'ext/**/Cargo.lock', 'ext/**/Cargo.toml', 'sdk/rust/**/Cargo.toml') }}-
             ${{ runner.os }}-ci-${{ matrix.arch }}-v2-${{ env.NSH_VERSION }}-
@@ -180,6 +180,10 @@ jobs:
             .nsh/out/release/VeloFiles-*.zip
             .nsh/out/release/VeloFiles-*-setup.exe
           if-no-files-found: error
+
+      - name: Trim PDB debug symbols before saving cache
+        if: ${{ !cancelled() && steps.release-cache.outputs.cache-hit != 'true' && steps.release-cache.outputs.cache-primary-key != '' }}
+        run: Get-ChildItem target,ext/quick-search/target/release -Filter '*.pdb' -Recurse -File -ErrorAction SilentlyContinue | Remove-Item -Force -ErrorAction SilentlyContinue
 
       - name: Save release Rust & runner cache
         if: ${{ !cancelled() && steps.release-cache.outputs.cache-hit != 'true' && steps.release-cache.outputs.cache-primary-key != '' }}
