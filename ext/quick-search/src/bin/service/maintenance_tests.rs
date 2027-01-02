@@ -134,15 +134,17 @@ fn live_maintenance() {
     }
     println!("Search indexes ready {:?}", begin.elapsed());
     let request = PipeRequest::FolderSizeTotals {
+        extended: false,
         root: root.into(),
         serial,
         ids,
     };
     let lookup = || {
-        let PipeResponse::FolderSizeTotals { totals } = exchange(&svc, request.clone()) else {
+        let PipeResponse::FolderSizeTotals { batch } = exchange(&svc, request.clone()) else {
             panic!("invalid totals")
         };
-        totals
+        batch
+            .totals
             .into_iter()
             .map(|t| (t.bytes, t.files))
             .collect::<Vec<_>>()
@@ -336,15 +338,17 @@ fn live_refs_maintenance() {
     }
     let file = cache.join(format!("refs-{serial:016x}.bin"));
     let req = PipeRequest::RefsFolderSizeTotals {
+        extended: false,
         root: root.clone(),
         serial,
         ids: ids.clone(),
     };
     let lookup = || {
-        let PipeResponse::RefsFolderSizeTotals { totals } = exchange(&svc, req.clone()) else {
+        let PipeResponse::RefsFolderSizeTotals { batch } = exchange(&svc, req.clone()) else {
             panic!("unexpected response")
         };
-        totals
+        batch
+            .totals
             .into_iter()
             .map(|t| (t.id, (t.bytes, t.files)))
             .collect::<Vec<_>>()
@@ -428,9 +432,10 @@ fn live_refs_maintenance() {
     }
     hits.sort_unstable();
     println!("100 hits median {:?} p95 {:?}", hits[49], hits[94]);
-    let PipeResponse::RefsFolderSizeTotals { totals } = exchange(
+    let PipeResponse::RefsFolderSizeTotals { batch } = exchange(
         &svc,
         PipeRequest::RefsFolderSizeTotals {
+            extended: false,
             root,
             serial: serial ^ 1,
             ids,
@@ -438,5 +443,10 @@ fn live_refs_maintenance() {
     ) else {
         panic!()
     };
-    assert!(totals.is_empty());
+    assert!(batch.totals.is_empty());
+}
+
+mod workloads {
+    use super::*;
+    include!("workload_tests.rs");
 }

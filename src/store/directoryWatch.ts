@@ -1,3 +1,5 @@
+import { autoCalculateFolderSizes, quickSearchEnabled } from "./prefs";
+import { refreshIndexedFolderSizes } from "./folderSizes";
 import { logWarn } from "../logger";
 import { emit } from "./plugins/extensions/registry";
 import { features, folderInfo, isProviderPath } from "./plugins/extensions/kernel";
@@ -205,6 +207,11 @@ export function syncDirWatchers(paused = false) {
       }
       if (!changed.length && !rebound.length && !pendingRefreshes.size) return;
       const dirty = new Set([...changed, ...rebound]);
+      // Coalesce watcher notifications per volume through the shared cursor.
+      // Keep the periodic poll for deep writes and lost notifications.
+      if (dirty.size && autoCalculateFolderSizes() && quickSearchEnabled()) {
+        for (const path of dirty) refreshIndexedFolderSizes(path);
+      }
       if (dirty.size) emit("workspace.directoriesDirty", [...dirty]);
       refreshWatchedPanes(dirty);
       if (!dirty.size) return;

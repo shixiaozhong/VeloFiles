@@ -1,8 +1,8 @@
 //! ReFS sizes use full file IDs. The search name index keeps its existing
 //! path-derived keys, so no ReFS ID is truncated into a 48-bit search FRN.
 use super::{
-    Backend, Directory, HashMap, HashSet, MAX_DIRS, MAX_REQUEST, Query, Shared, Table, Total,
-    VolumeIndex, snapshot, windows,
+    Backend, Directory, HashMap, HashSet, MAX_DIRS, MAX_REQUEST, Query, Shared, Table, VolumeIndex,
+    snapshot, windows,
 };
 use ::windows::Win32::Foundation::ERROR_NO_MORE_FILES;
 use ::windows::Win32::Storage::FileSystem::*;
@@ -105,25 +105,68 @@ pub fn query(volumes: &[VolumeIndex], root: &str) -> Option<Query<Id, u64>> {
     super::make_query(vol, &vol.size_changes.refs)
 }
 
-pub fn serve(client: &File, query: Query<Id, u64>, ids: &[Id], serial: u64) -> Vec<Total<Id>> {
-    windows::as_client(client, || query.run_refs(ids, serial))
+pub fn serve(
+    client: &File,
+    query: Query<Id, u64>,
+    ids: &[Id],
+    serial: u64,
+    extended: bool,
+) -> super::Checked<Id> {
+    windows::as_client(client, || {
+        query.run_refs(ids, serial, extended, Some(client))
+    })
 }
 
 impl Query<Id, u64> {
-    pub(crate) fn run_refs(&self, ids: &[Id], serial: u64) -> Vec<Total<Id>> {
+    pub(crate) fn run_refs(
+        &self,
+        ids: &[Id],
+        serial: u64,
+        extended: bool,
+        client: Option<&File>,
+    ) -> super::Checked<Id> {
         if ids.is_empty()
             || ids.len() > MAX_REQUEST
             || self.table.try_read().map_or(true, |t| t.serial != serial)
         {
-            return vec![];
+            return Default::default();
         }
         let Some(hint) = root_handle(&self.root) else {
-            return vec![];
+            return Default::default();
         };
         if directory(&hint).map(|id| id.0) != Some(serial) {
-            return vec![];
+            return Default::default();
         }
-        self.authorized(ids, &mut |id| open_dir(&hint, serial, id).is_some())
+        let direct = |part: &[(Id, Vec<Id>)], deadline: Instant| {
+            let mut reader = Reader::new(&self.root, serial)?;
+            reader.links = Some(HashSet::new());
+            let (mut bytes, mut files) = (0u64, 0u32);
+            for (id, children) in part {
+                let current = reader.direct(*id, &|| Instant::now() < deadline, |_, _, _, _| {})?;
+                if current.incomplete
+                    || current.children() != children
+                    || Instant::now() >= deadline
+                {
+                    return None;
+                }
+                bytes = bytes.checked_add(current.bytes)?;
+                files = files.checked_add(current.files)?;
+            }
+            let mut links = self.linked.lock().ok()?;
+            let seen = reader.links?;
+            if links.len() + seen.difference(&links).count() > super::MAX_DIRTY {
+                return None;
+            }
+            links.extend(seen);
+            Some((bytes, files))
+        };
+        self.checked_with(
+            ids,
+            extended,
+            &|id| open_dir(&hint, serial, id).is_some(),
+            Some(&direct),
+            client,
+        )
     }
 }
 
@@ -133,6 +176,7 @@ struct Reader {
     hint: File,
     serial: u64,
     buffer: Vec<u64>,
+    links: Option<HashSet<Id>>,
 }
 impl Reader {
     fn new(root: &str, serial: u64) -> Option<Self> {
@@ -144,6 +188,7 @@ impl Reader {
             hint,
             serial,
             buffer: vec![0; 8192],
+            links: None,
         })
     }
     fn direct(
@@ -159,7 +204,7 @@ impl Reader {
             ..Default::default()
         };
         let len = self.buffer.len() * 8;
-        let mut count = 0;
+        let mut count = 0usize;
         loop {
             if !active() {
                 return None;
@@ -209,11 +254,18 @@ impl Reader {
                 };
                 if name != [46] && name != [46, 46] {
                     count += 1;
+                    if count.is_multiple_of(64) && !active() {
+                        return None;
+                    }
                     let child = rec.FileId.Identifier;
                     let is_dir = rec.FileAttributes & FILE_ATTRIBUTE_DIRECTORY.0 != 0;
                     let reparse = rec.FileAttributes & FILE_ATTRIBUTE_REPARSE_POINT.0 != 0;
                     entry(child, name, is_dir, reparse);
-                    if count > 65_536 || reparse || child == [0; 16] || child == id {
+                    // Match explorer-fs: omit symlinks and junctions,
+                    // never follow their targets. Unknown tags still miss.
+                    if reparse && matches!(rec.ReparsePointTag, 0xA000_0003 | 0xA000_000C) {
+                        // skip
+                    } else if count > 65_536 || reparse || child == [0; 16] || child == id {
                         node.incomplete = true;
                     } else if is_dir {
                         node.add_child(child);
@@ -223,11 +275,15 @@ impl Reader {
                         let meta = by_id(&self.hint, child, FILE_READ_ATTRIBUTES.0)
                             .and_then(|file| attributes(&file));
                         if let Some(meta) = meta
-                            && meta.nNumberOfLinks == 1
+                            && (meta.nNumberOfLinks == 1
+                                || (meta.nNumberOfLinks > 1 && self.links.is_some()))
                             && meta.dwFileAttributes
                                 & (FILE_ATTRIBUTE_DIRECTORY.0 | FILE_ATTRIBUTE_REPARSE_POINT.0)
                                 == 0
                         {
+                            if meta.nNumberOfLinks > 1 {
+                                self.links.as_mut()?.insert(child);
+                            }
                             let size = (u64::from(meta.nFileSizeHigh) << 32)
                                 | u64::from(meta.nFileSizeLow);
                             node.bytes = node.bytes.checked_add(size)?;

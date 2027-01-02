@@ -64,11 +64,15 @@ pub const LEGACY_SERVICE_NAME: &str = "NshIndexService";
 #[serde(tag = "cmd", rename_all = "snake_case")]
 pub enum PipeRequest {
     RefsFolderSizeTotals {
+        #[serde(default)]
+        extended: bool,
         root: String,
         serial: u64,
         ids: Vec<[u8; 16]>,
     },
     FolderSizeTotals {
+        #[serde(default)]
+        extended: bool,
         root: String,
         serial: u32,
         ids: Vec<u64>,
@@ -121,10 +125,12 @@ pub struct PipeHit {
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum PipeResponse {
     RefsFolderSizeTotals {
-        totals: Vec<crate::mft::Total<[u8; 16]>>,
+        #[serde(flatten)]
+        batch: crate::mft::Checked<[u8; 16]>,
     },
     FolderSizeTotals {
-        totals: Vec<crate::mft::Total>,
+        #[serde(flatten)]
+        batch: crate::mft::Checked<u64>,
     },
     FolderSizeChanges {
         changes: crate::types::FolderSizeChanges,

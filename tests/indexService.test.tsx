@@ -195,7 +195,7 @@ test("automatic folder sizes work independently when global search is disabled",
   }
 });
 
-test("ready MFT totals skip recursive scanning and missing subtrees fall back", async () => {
+test("ready MFT totals retry deferred paths and scan only missing subtrees", async () => {
   const root = FileSystem.createDir(FileSystem.currentDir() + "\\.nsh", "mft-sizes-" + Date.now());
   const hit = FileSystem.createDir(root, "layout-hit");
   const miss = FileSystem.createDir(root, "scan-fallback");
@@ -221,17 +221,18 @@ test("ready MFT totals skip recursive scanning and missing subtrees fall back", 
           "QuickSearch.folderSizeChanges": (_drive: string, cursor: string) => ({
             cursor: "layout", reset: !cursor, keys: [], subtrees: [], mftReady: true,
           }),
-          "QuickSearch.folderSizeTotals": (_drive: string, paths: string[]) => {
+          "QuickSearch.folderSizeBatch": (_drive: string, paths: string[], extended: boolean) => {
             requests++;
             largestBatch = Math.max(largestBatch, paths.length);
             const hits = paths.filter((path) => extra.has(path));
             for (const path of hits) visited.add(path);
             const totals = hits.map((path) => ({ path, bytes: 0, fileCount: 0 }));
-            if (paths.includes(hit)) {
+            if (extended && paths.includes(hit)) {
               queries++;
               totals.push({ path: hit, bytes: 123, fileCount: 2 });
             }
-            return totals;
+            return { totals, deferred: !extended && paths.includes(hit) ? [hit] : [],
+              checks: paths.length, rechecked: 0, denied: 0, unavailable: 0, checkMs: 1 };
           },
         },
       },
@@ -256,6 +257,75 @@ test("ready MFT totals skip recursive scanning and missing subtrees fall back", 
     await app.press("label:Sort by Size");
     await app.press("label:layout-hit");
     await app.waitFor("1 selected (123 B)");
+  } finally {
+    FileSystem.deleteEntries([root]);
+  }
+});
+
+test("a directory notification lets a ready index take over pending automatic work", async () => {
+  const root = FileSystem.createDir(FileSystem.currentDir() + "\\.nsh", "size-handoff-" + Date.now());
+  const finished = FileSystem.createDir(root, "completed-child");
+  const pending = FileSystem.createDir(root, "pending-child");
+  let ready = false;
+  let released = false;
+  let requestedCompleted = false;
+  let sent = false;
+  let id = -1;
+  try {
+    const app = await open(APP_ENTRY, {
+      ...DESKTOP,
+      modules: {
+        "quick-search": {
+          "QuickSearch.statusAsync": () => ({ ...connected, serviceUpdateAvailable: false }),
+          "QuickSearch.folderSizeChanges": (_drive: string, cursor: string) => ({
+            cursor: "handoff", reset: !cursor, keys: [], subtrees: [], mftReady: ready,
+          }),
+          "QuickSearch.folderSizeBatch": (_drive: string, paths: string[]) => {
+            if (paths.includes(finished)) requestedCompleted = true;
+            return {
+              totals: paths.includes(pending) ? [{ path: pending, bytes: 417, fileCount: 2 }] : [],
+              deferred: [], checks: 1, denied: 0, rechecked: 0, unavailable: 0, checkMs: 1,
+            };
+          },
+        },
+        "explorer-fs": {
+          "FileSystem.startIndexedFolderSizeJob": (paths: string[]) => {
+            const handle = FileSystem.startIndexedFolderSizeJob(paths);
+            if (paths.includes(pending)) {
+              id = handle;
+            }
+            return handle;
+          },
+          "FileSystem.pollFolderSizeJob": (job: number) => {
+            const first = job === id && !sent;
+            if (first) sent = true;
+            return {
+              jobId: job, totalFolders: 2, completedFolders: 1,
+              newlyCompleted: first ? [{ path: finished, bytes: 213, fileCount: 1 }] : [],
+              cancelled: false, done: job !== id,
+            };
+          },
+          "FileSystem.releaseFolderSizeJob": (job: number) => {
+            if (job === id) released = true;
+            FileSystem.releaseFolderSizeJob(job);
+          },
+        },
+      },
+    });
+    await app.waitFor("App.tsx");
+
+    await app.keyboard.press("mod+,");
+    await app.waitFor("id:settings-view");
+    await app.type("id:settings-search-input", "folder size");
+    await app.press("label:Auto-calculate folder sizes");
+    await enterFolder(app, root);
+    await app.waitFor("213 B");
+    ready = true;
+    FileSystem.writeTextFile(root + "\\pulse.txt", "changed");
+    await app.waitFor("417 B", { timeout: 2400 });
+    await app.waitFor("213 B");
+    expect(released).toBe(true);
+    expect(requestedCompleted).toBe(false);
   } finally {
     FileSystem.deleteEntries([root]);
   }

@@ -282,6 +282,8 @@ pub struct Query<I = u64, S = u32> {
     table: Shared<I, S>,
     dirty: Arc<HashSet<I>>,
     pending: Arc<HashSet<I>>,
+    #[cfg(windows)]
+    linked: Arc<std::sync::Mutex<HashSet<[u8; 16]>>>,
 }
 
 pub fn query(volumes: &[VolumeIndex], root: &str) -> Option<Query> {
@@ -307,6 +309,8 @@ fn make_query<I: Backend<S>, S: Copy + Send + Sync + 'static>(
         table: state.table()?.clone(),
         dirty: state.dirty.clone(),
         pending,
+        #[cfg(windows)]
+        linked: vol.size_changes.linked.clone(),
     })
 }
 
@@ -325,55 +329,176 @@ impl Query {
             table: Arc::new(RwLock::new(table)),
             dirty: Default::default(),
             pending: Default::default(),
+            linked: Default::default(),
         }
     }
 
+    #[cfg(test)]
     pub(crate) fn run(&self, ids: &[u64], serial: u32) -> Vec<Total> {
+        self.check(ids, serial, false, None).totals
+    }
+    pub(crate) fn check(
+        &self,
+        ids: &[u64],
+        serial: u32,
+        extended: bool,
+        client: Option<&std::fs::File>,
+    ) -> Checked<u64> {
         if ids.is_empty()
             || ids.len() > MAX_REQUEST
             || self.table.try_read().map_or(true, |t| t.serial != serial)
         {
-            return vec![];
+            return Default::default();
         }
-        let Some(mut allowed) = windows::access(&self.root, serial) else {
-            return vec![];
+        let Some(allowed) = windows::access(&self.root, serial) else {
+            return Default::default();
         };
-        self.authorized(ids, &mut allowed)
+        self.checked_with(ids, extended, &allowed, None, client)
     }
 }
 
+#[derive(Debug, Clone, Default, serde::Serialize, serde::Deserialize)]
+pub struct Checked<I> {
+    pub totals: Vec<Total<I>>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub deferred: Vec<I>,
+    #[serde(default)]
+    pub checks: u32,
+    #[serde(default)]
+    pub denied: u32,
+    #[serde(default)]
+    pub unavailable: u32,
+    #[serde(default)]
+    pub rechecked: u32,
+    #[serde(default)]
+    pub check_us: u64,
+}
+
+#[cfg(windows)]
+type DirectRead<'a, I> = dyn Fn(&[(I, Vec<I>)], Instant) -> Option<(u64, u32)> + Sync + 'a;
+
 #[cfg(windows)]
 impl<I: Key, S> Query<I, S> {
-    fn authorized(&self, ids: &[I], allowed: &mut impl FnMut(I) -> bool) -> Vec<Total<I>> {
+    // A second, smaller request can spend more time on large trees. All
+    // proofs live only for this impersonation. Never resume a client offset.
+    #[cfg(test)]
+    fn authorized(
+        &self,
+        ids: &[I],
+        extended: bool,
+        allowed: &(impl Fn(I) -> bool + Sync),
+    ) -> Checked<I> {
+        self.checked_with(ids, extended, allowed, None, None)
+    }
+
+    fn checked_with(
+        &self,
+        ids: &[I],
+        extended: bool,
+        allowed: &(impl Fn(I) -> bool + Sync),
+        reread: Option<&DirectRead<'_, I>>,
+        client: Option<&std::fs::File>,
+    ) -> Checked<I> {
+        let limit = if extended { 65_536 } else { MAX_CHECKS };
+        let duration = Duration::from_millis(if extended { 1500 } else { 100 });
         let start = Instant::now();
-        let mut budget = MAX_CHECKS;
-        let mut totals = Vec::new();
-        let mut authorized = HashSet::new();
+        let mut result = Checked::default();
         for &id in ids {
-            if budget == 0 || start.elapsed() >= Duration::from_millis(100) {
-                break;
+            let remaining = limit - result.checks as usize;
+            if remaining == 0 || start.elapsed() >= duration {
+                result.deferred.push(id);
+                continue;
             }
-            let plan = self
-                .table
-                .try_read()
-                .ok()
-                .and_then(|t| t.plan(id, MAX_CHECKS, &self.dirty, &self.pending));
-            if let Some((total, checks)) = plan
-                && checks.into_iter().all(|dir| {
-                    if authorized.contains(&dir) {
-                        return true;
+            let plan = {
+                let Ok(t) = self.table.try_read() else {
+                    result.deferred.push(id);
+                    continue;
+                };
+                if t.subtree_len(id) > remaining
+                    || (reread.is_some() && !extended && t.subtree_len(id) == 0)
+                {
+                    result.deferred.push(id);
+                    continue;
+                }
+                t.checked_plan(
+                    id,
+                    remaining,
+                    &self.dirty,
+                    &self.pending,
+                    reread.is_some() && extended,
+                )
+            };
+            let Some((total, checks, gaps)) = plan else {
+                result.unavailable += 1;
+                continue;
+            };
+            use std::sync::atomic::{AtomicU32, Ordering};
+            let checking = Instant::now();
+            let attempts = AtomicU32::new(0);
+            let verified = windows::checked_chunks(&checks, 128, client, |group| {
+                for &dir in group {
+                    if start.elapsed() >= duration {
+                        return None;
                     }
-                    if budget == 0 || start.elapsed() >= Duration::from_millis(100) {
-                        return false;
+                    attempts.fetch_add(1, Ordering::Relaxed);
+                    if !allowed(dir) {
+                        return None;
                     }
-                    budget -= 1;
-                    allowed(dir) && authorized.insert(dir)
+                }
+                Some((0, 0))
+            });
+            result.check_us += checking.elapsed().as_micros() as u64;
+            result.checks += attempts.into_inner();
+            if verified.is_none() {
+                if start.elapsed() >= duration {
+                    result.deferred.push(id);
+                } else {
+                    result.denied += 1;
+                }
+                continue;
+            }
+            let mut final_total = total.clone();
+            if !gaps.is_empty() {
+                let sums = windows::checked_chunks(&gaps, 8, client, |part| {
+                    reread?(part, start + duration)
+                });
+                let Some((bytes, files)) = sums.and_then(|(b, f)| {
+                    Some((total.bytes.checked_add(b)?, total.files.checked_add(f)?))
+                }) else {
+                    if start.elapsed() >= duration {
+                        result.deferred.push(id);
+                    } else {
+                        result.unavailable += 1;
+                    }
+                    continue;
+                };
+                result.rechecked += gaps.len() as u32;
+                final_total.bytes = bytes;
+                final_total.files = files;
+            }
+            // Recheck the tree after long-running checks, without holding
+            // the index lock over any filesystem calls.
+            if extended
+                && !self.table.try_read().is_ok_and(|t| {
+                    t.checked_plan(
+                        id,
+                        checks.len(),
+                        &self.dirty,
+                        &self.pending,
+                        reread.is_some(),
+                    )
+                    .is_some_and(|(now, dirs, current)| {
+                        now == total && dirs == checks && gaps == current
+                    })
                 })
             {
-                totals.push(total);
+                result.unavailable += 1;
+                continue;
             }
+            result.totals.push(final_total);
         }
-        totals
+
+        result
     }
 }
 

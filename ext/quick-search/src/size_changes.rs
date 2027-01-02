@@ -19,6 +19,9 @@ pub(crate) struct History {
     pub(crate) layout: crate::mft::State,
     #[cfg(windows)]
     pub(crate) refs: crate::mft::State<[u8; 16], u64>,
+    // Only IDs observed by live link checks. Never persist per-file lengths.
+    #[cfg(windows)]
+    pub(crate) linked: std::sync::Arc<std::sync::Mutex<std::collections::HashSet<[u8; 16]>>>,
 }
 
 impl History {

@@ -61,6 +61,7 @@ import {
   cancelAutomaticFolderSizes,
   clearFolderSizeCache,
   cleanupFolderSizeJobs,
+  takeSizePage,
   folderSizeFor,
   invalidateFolderSizesForPaths,
 } from "./folderSizes";
@@ -1259,4 +1260,12 @@ test("closed originating window cancels future prompts and routes notices to a l
     unregisterWindowActionUi("main", uiMain);
     unregisterWindowActionUi(winSecond, uiSecond);
   }
+});
+
+test("folder size pages follow a moved viewport without duplicating queued paths", () => {
+  const paths = new Map([["a", 0], ["b", 1], ["c", 2], ["d", 3], ["e", 4]]);
+  expect([...takeSizePage(paths, ["e", "e", "unknown"], 2).keys()]).toEqual(["e", "a"]);
+  expect([...takeSizePage(paths, ["e", "d"], 1).keys()]).toEqual(["d"]);
+  expect([...takeSizePage(paths, [], 256).keys()]).toEqual(["b", "c"]);
+  expect(paths.size).toBe(0);
 });

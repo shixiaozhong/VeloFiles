@@ -66,7 +66,11 @@ On local ReFS volumes with a readable USN V3 journal, a cold scan with both swit
 
 ReFS tables, pipe requests and snapshots preserve 128-bit file IDs and the 64-bit volume serial. ReFS snapshots use `refs-<16-digit hex serial>.bin` beside the NTFS files. A delete record without a name still refreshes the parent by ID. When a directory path cannot be resolved, clients invalidate cached paths for that volume.
 
-On a first visit the client queries by volume serial number and full file ID. The service impersonates the pipe client and checks listing access to every directory before returning a subtree total. Large listings issue sequential batches of up to 256 requests, with a budget of 4,096 permission checks and 100 ms. Unavailable, ambiguous, changed or inaccessible branches fall back to scanning, including reparse points and multiple hard links. The client keeps up to 32,768 scanned totals and 2,000 display results.
+On a first visit the client queries by volume serial number and full file ID. The service impersonates the pipe client and checks listing access to every directory before returning a subtree total. Each page prioritizes the current viewport and requests up to 256 paths. The first pass has a budget of 4,096 directory checks and 100 ms. Deferred trees get one independent retry with up to 65,536 checks and 1.5 seconds. The dedicated pool groups checks in chunks of 128 and impersonates the pipe caller on every worker. Extended requests revalidate the plan before returning. Missing, denied or over-budget trees fall back to scanning. The client keeps up to 32,768 scanned totals and 2,000 display results.
+
+ReFS skips symlinks and junctions. The second pass rereads only directories with incomplete direct totals, including hard links. It counts each name, checks the child IDs and tracks the linked file IDs in memory so writes through other names invalidate client paths. Unknown reparse tags still require fallback.
+
+When a table becomes ready during an automatic scan, the client keeps completed results and switches pending work to the index. Manual scans continue independently. Directory notifications trigger coalesced journal checks per volume.
 
 USN updates mark directories dirty from the start of enumeration. A background worker opens changed directories by full file ID, reads only their immediate entries and checks file lengths and link counts. File edits propagate byte and count differences to ancestors. Topology changes rebuild affected ancestor totals together. Later changes queue separately while that batch runs. Pending or incomplete branches fall back to scanning. Each refresh has a 60-second budget and each directory is limited to 65,536 direct entries. Only non-leaf directories allocate child arrays and store recursive totals. Permission results never cross request boundaries. A read is limited to 120 seconds and one million directories. A journal gap or more than 32,768 dirty directories discards the snapshot. The same journal session waits at least 60 seconds between build starts.
 
@@ -91,6 +95,16 @@ $env:VELOFILES_REFS_TEST_ROOT = 'F:\'
 $env:VELOFILES_REFS_TEST_DIR = 'F:\scratch'
 cargo-fast test --locked --offline --manifest-path ext/quick-search/Cargo.toml --lib mft::refs_probe::probe -- --exact --ignored --nocapture
 cargo-fast test --locked --offline --manifest-path ext/quick-search/Cargo.toml --features service-tests --bin VeloFilesIndexService service_app::maintenance_tests::live_refs_maintenance -- --exact --ignored --nocapture
+```
+
+### Large directory verification
+
+Use an elevated terminal and set the ReFS repository root and NTFS dependency directory. The repository root must contain `huacnlee-cargo\home\targets\shared-deps`. Pause builds during the comparison. The test uses private pipes and temporary snapshots, measuring the parent separately from up to 256 children. It compares every first-pass hit with an independent walk. Lookup times include ID resolution and pipe round trips and exclude UI rendering. `layout_payload` estimates directory table memory. `read_transfer_bytes` measures process reads including pipe traffic and cannot measure physical disk traffic. The app exposes the latest indexed request counts and timings through `folderSizeDiagnostics()` without storing paths.
+
+```powershell
+$env:VELOFILES_TEST_REPOS = 'F:\repos'
+$env:VELOFILES_TEST_NPM = Join-Path $env:APPDATA 'npm\node_modules'
+cargo-fast test --locked --offline --manifest-path ext/quick-search/Cargo.toml --features service-tests --bin VeloFilesIndexService service_app::maintenance_tests::workloads::live_development_trees -- --exact --ignored --nocapture
 ```
 
 ## Testing

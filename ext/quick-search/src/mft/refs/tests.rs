@@ -66,6 +66,7 @@ fn equal_low_halves_remain_distinct_across_snapshot_and_ipc() {
         (3 << 34) + 1
     );
     let req = PipeRequest::RefsFolderSizeTotals {
+        extended: false,
         root: "F:\\".into(),
         serial,
         ids: vec![id(2), id(3)],
@@ -77,14 +78,17 @@ fn equal_low_halves_remain_distinct_across_snapshot_and_ipc() {
     };
     assert_eq!(ids, [id(2), id(3)]);
     let reply = PipeResponse::RefsFolderSizeTotals {
-        totals: vec![total.clone()],
+        batch: super::super::Checked {
+            totals: vec![total.clone()],
+            ..Default::default()
+        },
     };
     let encoded = serde_json::to_vec(&reply).unwrap();
-    let PipeResponse::RefsFolderSizeTotals { totals } = serde_json::from_slice(&encoded).unwrap()
+    let PipeResponse::RefsFolderSizeTotals { batch } = serde_json::from_slice(&encoded).unwrap()
     else {
         panic!()
     };
-    assert_eq!(totals, [total]);
+    assert_eq!(batch.totals, [total]);
 }
 
 #[test]
@@ -107,10 +111,38 @@ fn real_refs_ids_and_immediate_children() {
     let a = reader.direct(parent, &|| true, |_, _, _, _| {});
     let b = reader.direct(child, &|| true, |_, _, _, _| {});
     let path = journal::path(&reader.hint, serial, child, &root);
+    // Two names under distinct parents count separately. The second
+    // lookup must reread their current lengths after a write via one name.
+    fs::hard_link(base.join("one"), sub.join("alias")).unwrap();
+    let mut table = Layout {
+        serial,
+        ..Default::default()
+    };
+    for id in [parent, child] {
+        let entry = reader.direct(id, &|| true, |_, _, _, _| {}).unwrap();
+        table.dirs.insert(id, entry);
+    }
+    table.index().unwrap();
+    let q = Query {
+        root: root.clone(),
+        table: std::sync::Arc::new(std::sync::RwLock::new(table)),
+        dirty: Default::default(),
+        pending: Default::default(),
+        linked: Default::default(),
+    };
+    let first = q.run_refs(&[parent], serial, true, None);
+    fs::write(sub.join("alias"), b"abcde").unwrap();
+    let second = q.run_refs(&[parent], serial, true, None);
+    fs::remove_file(sub.join("alias")).unwrap();
     fs::remove_file(base.join("one")).unwrap();
     fs::remove_file(sub.join("two")).unwrap();
     fs::remove_dir(&sub).unwrap();
     fs::remove_dir(&base).unwrap();
+    assert_eq!(first.rechecked, 2);
+    assert_eq!(first.totals[0].bytes, 12);
+    assert_eq!(second.totals[0].bytes, 16);
+    assert_eq!(second.totals[0].files, 3);
+    assert_eq!(q.linked.lock().unwrap().len(), 1);
     let a = a.unwrap();
     let b = b.unwrap();
     assert_ne!(parent, child);

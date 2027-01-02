@@ -370,7 +370,12 @@ mod service_app {
 
         fn handle_request(&self, req: PipeRequest, client: &File) -> PipeResponse {
             match req {
-                PipeRequest::RefsFolderSizeTotals { root, serial, ids } => {
+                PipeRequest::RefsFolderSizeTotals {
+                    root,
+                    serial,
+                    ids,
+                    extended,
+                } => {
                     let snapshot = {
                         let guard = self.corpus.read().unwrap_or_else(|e| e.into_inner());
                         if guard.state == "ready" {
@@ -379,12 +384,19 @@ mod service_app {
                             None
                         }
                     };
-                    let totals = snapshot
-                        .map(|q| quick_search::svc_runtime::serve_refs(client, q, &ids, serial))
+                    let batch = snapshot
+                        .map(|q| {
+                            quick_search::svc_runtime::serve_refs(client, q, &ids, serial, extended)
+                        })
                         .unwrap_or_default();
-                    PipeResponse::RefsFolderSizeTotals { totals }
+                    PipeResponse::RefsFolderSizeTotals { batch }
                 }
-                PipeRequest::FolderSizeTotals { root, serial, ids } => {
+                PipeRequest::FolderSizeTotals {
+                    root,
+                    serial,
+                    ids,
+                    extended,
+                } => {
                     let snapshot = {
                         let guard = self.corpus.read().unwrap_or_else(|e| e.into_inner());
                         if guard.state == "ready" {
@@ -393,10 +405,14 @@ mod service_app {
                             None
                         }
                     };
-                    let totals = snapshot
-                        .map(|q| quick_search::svc_runtime::serve_layout(client, q, &ids, serial))
+                    let batch = snapshot
+                        .map(|q| {
+                            quick_search::svc_runtime::serve_layout(
+                                client, q, &ids, serial, extended,
+                            )
+                        })
                         .unwrap_or_default();
-                    PipeResponse::FolderSizeTotals { totals }
+                    PipeResponse::FolderSizeTotals { batch }
                 }
                 PipeRequest::FolderSizeChanges { root, cursor } => {
                     let mut guard = self.corpus.write().unwrap_or_else(|e| e.into_inner());

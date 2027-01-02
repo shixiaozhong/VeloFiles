@@ -1,4 +1,4 @@
-use super::{MAX_REQUEST, Query, Table, Total};
+use super::{MAX_REQUEST, Query, Table};
 use std::fs::{File, OpenOptions};
 use std::os::windows::fs::OpenOptionsExt;
 use std::os::windows::io::{AsRawHandle, FromRawHandle};
@@ -179,7 +179,7 @@ fn list_by_id(hint: &File, serial: u32, id: u64) -> Option<File> {
     (directory(&file) == Some((serial, id))).then_some(file)
 }
 
-pub(super) fn access(root: &str, serial: u32) -> Option<impl FnMut(u64) -> bool> {
+pub(super) fn access(root: &str, serial: u32) -> Option<impl Fn(u64) -> bool + Sync> {
     let hint = root_handle(root)?;
     if directory(&hint)?.0 != serial {
         return None;
@@ -315,11 +315,57 @@ pub(super) fn refresh(
 
 /// Never authorize a subtree based on access to its top directory alone.
 /// If any descendant cannot be listed by this client, omit the entire result.
-pub fn serve(client: &File, query: Query, ids: &[u64], serial: u32) -> Vec<Total> {
-    as_client(client, || query.run(ids, serial))
+pub fn serve(
+    client: &File,
+    query: Query,
+    ids: &[u64],
+    serial: u32,
+    extended: bool,
+) -> super::Checked<u64> {
+    as_client(client, || query.check(ids, serial, extended, Some(client)))
 }
 
-pub(super) fn as_client<T>(client: &File, run: impl FnOnce() -> Vec<T>) -> Vec<T> {
+// Use a dedicated pool so an impersonated worker can never execute
+// unrelated search/indexing work. A pipe identity is thread-local, so every
+// worker must impersonate the client itself and fail closed on error.
+pub(super) fn checked_chunks<T: Sync>(
+    items: &[T],
+    chunk: usize,
+    client: Option<&File>,
+    run: impl Fn(&[T]) -> Option<(u64, u32)> + Sync,
+) -> Option<(u64, u32)> {
+    use rayon::prelude::*;
+    use std::sync::OnceLock;
+    static POOL: OnceLock<Option<rayon::ThreadPool>> = OnceLock::new();
+    if items.len() <= chunk {
+        return run(items);
+    }
+    let pool = POOL
+        .get_or_init(|| {
+            rayon::ThreadPoolBuilder::new()
+                .num_threads(
+                    std::thread::available_parallelism().map_or(2, |n| n.get().clamp(2, 8)),
+                )
+                .thread_name(|n| format!("size-check-{n}"))
+                .build()
+                .ok()
+        })
+        .as_ref()?;
+    pool.install(|| {
+        items
+            .par_chunks(chunk)
+            .map(|part| match client {
+                Some(pipe) => as_client(pipe, || run(part)),
+                None => run(part),
+            })
+            .try_reduce(
+                || (0u64, 0u32),
+                |(a, b), (c, d)| Some((a.checked_add(c)?, b.checked_add(d)?)),
+            )
+    })
+}
+
+pub(super) fn as_client<T: Default>(client: &File, run: impl FnOnce() -> T) -> T {
     struct Revert;
     impl Drop for Revert {
         fn drop(&mut self) {
@@ -329,7 +375,7 @@ pub(super) fn as_client<T>(client: &File, run: impl FnOnce() -> Vec<T>) -> Vec<T
         }
     }
     if unsafe { ImpersonateNamedPipeClient(handle(client)) }.is_err() {
-        return vec![];
+        return Default::default();
     }
     let _guard = Revert;
     run()

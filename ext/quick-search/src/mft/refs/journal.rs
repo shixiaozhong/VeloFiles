@@ -7,6 +7,7 @@ use ::windows::Win32::System::{IO::DeviceIoControl, Ioctl::*};
 #[derive(Default)]
 struct Changes {
     dirty: HashSet<Id>,
+    files: HashSet<Id>,
     // Resolve once per parent and cap work inside the live index lock.
     parents: HashMap<(Id, Option<String>), i64>,
     reset: bool,
@@ -71,6 +72,11 @@ impl Changes {
             let directory = attrs & FILE_ATTRIBUTE_DIRECTORY.0 != 0;
             if directory {
                 self.dirty.insert(id);
+            } else if live && !self.reset {
+                self.files.insert(id);
+                if self.files.len() > MAX_DIRTY {
+                    self.reset = true;
+                }
             }
             if self.dirty.len() > MAX_DIRTY {
                 return None;
@@ -247,7 +253,14 @@ pub(crate) fn poll(vol: &mut VolumeIndex) -> Option<usize> {
         vol.journal_id = j.UsnJournalID;
         return None;
     };
-    let mut reset = changes.reset;
+    // A write through a different name need not notify the displayed
+    // parent. Invalidate all path keys for a previously served link ID.
+    let mut reset = changes.reset
+        || vol
+            .size_changes
+            .linked
+            .lock()
+            .map_or(true, |ids| !ids.is_disjoint(&changes.files));
     if !reset {
         let mut paths = HashMap::new();
         for ((parent, name), usn) in changes.parents {

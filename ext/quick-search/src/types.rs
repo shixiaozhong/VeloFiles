@@ -12,6 +12,17 @@ pub struct FolderSizeChanges {
     pub mft_ready: bool,
 }
 
+#[derive(Debug, Clone, Default, JsObject)]
+pub struct IndexedFolderBatch {
+    pub totals: Vec<IndexedFolderTotal>,
+    pub deferred: Vec<String>,
+    pub checks: u32,
+    pub rechecked: u32,
+    pub denied: u32,
+    pub unavailable: u32,
+    pub check_ms: f64,
+}
+
 #[derive(Debug, Clone, JsObject)]
 pub struct IndexedFolderTotal {
     pub path: String,

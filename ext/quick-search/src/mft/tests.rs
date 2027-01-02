@@ -400,13 +400,15 @@ fn service_checks_the_pipe_client_and_rejects_non_pipe_handles() {
     client.write_all(b"check").unwrap();
     let mut check = [0; 5];
     server.read_exact(&mut check).unwrap();
-    let result = windows::serve(&server, snapshot(), &[id], serial);
+    let result = windows::serve(&server, snapshot(), &[id], serial, false).totals;
     let denied = windows::serve(
         &File::open("Cargo.toml").unwrap(),
         snapshot(),
         &[id],
         serial,
-    );
+        false,
+    )
+    .totals;
     std::fs::remove_dir(root).unwrap();
     assert!(denied.is_empty());
     assert_eq!(
@@ -581,4 +583,115 @@ fn direct_refresh_uses_ids_and_does_not_recurse_or_accept_multiple_links() {
     );
     assert_eq!(updated.bytes, 5);
     assert!(!unsupported.present);
+}
+
+#[cfg(windows)]
+#[test]
+fn large_checks_defer_without_starving_siblings_or_reusing_authority() {
+    let ids: Vec<_> = (2..=5001).collect();
+    let mut t = Table {
+        serial: 1,
+        ..Default::default()
+    };
+    t.dirs.insert(1, direct_node(3, 1, &ids));
+    for &id in &ids {
+        t.dirs.insert(id, direct_node(2, 1, &[]));
+    }
+    let mut q = Query::fixture("F:\\", t);
+    let quick = q.authorized(&[1, 2], false, &|_| true);
+    assert_eq!(quick.deferred, [1]);
+    assert_eq!(quick.checks, 1);
+    assert_eq!(quick.totals[0].id, 2);
+    let full = q.authorized(&quick.deferred, true, &|_| true);
+    assert_eq!(full.checks, 5001);
+    assert_eq!(full.totals[0].bytes, 10003);
+    let denied = q.authorized(&[1], true, &|id| id != 5001);
+    assert_eq!(denied.denied, 1);
+    assert!(denied.totals.is_empty() && denied.deferred.is_empty());
+    let race = q.authorized(&[1], true, &|id| {
+        if id == 5001 {
+            q.table
+                .write()
+                .unwrap()
+                .replace(HashMap::from([(2, direct_node(11, 1, &[]))]))
+                .unwrap();
+        }
+        true
+    });
+    assert!(race.totals.is_empty());
+    q.dirty = Arc::new(HashSet::from([5001]));
+    let dirty = q.authorized(&[1], true, &|_| panic!("dirty subtree"));
+    assert_eq!(dirty.unavailable, 1);
+    assert!(dirty.totals.is_empty());
+}
+
+#[test]
+fn accepts_legacy_folder_size_messages() {
+    use crate::service_ipc::{PipeRequest, PipeResponse};
+    let req: PipeRequest =
+        serde_json::from_str(r#"{"cmd":"folder_size_totals","root":"C:\\","ids":[5],"serial":3}"#)
+            .unwrap();
+    assert!(matches!(
+        req,
+        PipeRequest::FolderSizeTotals {
+            extended: false,
+            ..
+        }
+    ));
+    let response: PipeResponse = serde_json::from_str(
+        r#"{"kind":"folder_size_totals","totals":[{"id":5,"files":1,"bytes":2}]}"#,
+    )
+    .unwrap();
+    let PipeResponse::FolderSizeTotals { batch } = response else {
+        panic!()
+    };
+    assert_eq!(batch.totals[0].bytes, 2);
+    assert!(batch.deferred.is_empty());
+}
+
+#[cfg(windows)]
+#[test]
+fn parallel_workers_never_run_without_pipe_impersonation() {
+    let invalid = std::fs::File::open("Cargo.toml").unwrap();
+    let denied = windows::checked_chunks(&[1; 512], 128, Some(&invalid), |_| {
+        panic!("ran without pipe identity")
+    });
+    assert!(denied.is_none());
+}
+
+#[cfg(windows)]
+#[test]
+fn partial_plans_only_replace_incomplete_direct_entries() {
+    let mut missing = direct_node(999, 4, &[3]);
+    missing.incomplete = true;
+    let t = Table {
+        serial: 1,
+        dirs: HashMap::from([
+            (1, direct_node(1, 1, &[2])),
+            (2, missing),
+            (3, direct_node(5, 1, &[])),
+        ]),
+    };
+    let q = Query::fixture("F:\\", t);
+    let read = |gaps: &[(u64, Vec<u64>)], _: Instant| {
+        assert_eq!(gaps, &[(2, vec![3])]);
+        Some((8, 2))
+    };
+    let fast = q.checked_with(&[1], false, &|_| true, Some(&read), None);
+    assert_eq!(fast.deferred, [1]);
+    let full = q.checked_with(&[1], true, &|_| true, Some(&read), None);
+    assert_eq!(
+        (full.totals[0].bytes, full.totals[0].files, full.rechecked),
+        (14, 4, 1)
+    );
+    assert!(
+        q.checked_with(&[1], true, &|id| id != 3, Some(&read), None)
+            .totals
+            .is_empty()
+    );
+    assert!(
+        q.checked_with(&[1], true, &|_| true, Some(&|_, _| None), None)
+            .totals
+            .is_empty()
+    );
 }

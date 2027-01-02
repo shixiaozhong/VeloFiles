@@ -60,7 +60,60 @@ impl<I: Key> Directory<I> {
     }
 }
 
+#[cfg(windows)]
+type CheckPlan<I> = (Total<I>, Vec<I>, Vec<(I, Vec<I>)>);
+
 impl<I: Key, S> Table<I, S> {
+    // Only ReFS can fill missing direct file totals with a caller-side read.
+    // Missing nodes, dirty subtrees and malformed edges remain ineligible.
+    #[cfg(windows)]
+    pub(super) fn checked_plan(
+        &self,
+        id: I,
+        budget: usize,
+        dirty: &HashSet<I>,
+        pending: &HashSet<I>,
+        allow_gaps: bool,
+    ) -> Option<CheckPlan<I>> {
+        if !allow_gaps || self.subtree_len(id) > 0 {
+            return self
+                .plan(id, budget, dirty, pending)
+                .map(|(total, ids)| (total, ids, Vec::new()));
+        }
+        let mut total = Total {
+            id,
+            bytes: 0,
+            files: 0,
+        };
+        let mut ids = vec![id];
+        let mut gaps = Vec::new();
+        let mut pos = 0;
+        while pos < ids.len() {
+            let key = ids[pos];
+            let node = self.dirs.get(&key)?;
+            if !node.present
+                || dirty.contains(&key)
+                || pending.contains(&key)
+                || ids.len() + node.children().len() > budget
+                || node.children().contains(&id)
+            {
+                return None;
+            }
+            if node.incomplete {
+                if gaps.len() >= 1024 {
+                    return None;
+                }
+                gaps.push((key, node.children().to_vec()));
+            } else {
+                total.bytes = total.bytes.checked_add(node.bytes)?;
+                total.files = total.files.checked_add(node.files)?;
+            }
+            ids.extend_from_slice(node.children());
+            pos += 1;
+        }
+        (!gaps.is_empty()).then_some((total, ids, gaps))
+    }
+
     pub(super) fn index(&mut self) -> Option<()> {
         let mut edges = Vec::new();
         for (&id, node) in &mut self.dirs {
@@ -249,6 +302,11 @@ impl<I: Key, S> Table<I, S> {
             .collect();
         self.recalculate(roots, Some(&affected));
         Some(true)
+    }
+
+    #[cfg(windows)]
+    pub(super) fn subtree_len(&self, id: I) -> usize {
+        self.dirs.get(&id).map_or(0, |n| n.total().nodes as usize)
     }
 
     // Copy only the IDs needed for the caller's access checks. No table

@@ -79,90 +79,105 @@ fn engine() -> &'static SearchEngine {
 }
 
 #[cfg(windows)]
-pub fn folder_size_totals(root: String, paths: Vec<String>) -> Vec<crate::IndexedFolderTotal> {
+pub fn folder_size_totals(
+    root: String,
+    paths: Vec<String>,
+    extended: bool,
+) -> crate::IndexedFolderBatch {
     if crate::mft::refs::is_refs(&root) {
-        return refs_totals(root, paths);
+        return refs_totals(root, paths, extended);
     }
     let Some((serial, selected)) = crate::mft::identify(&root, &paths) else {
-        return vec![];
+        return Default::default();
     };
     if selected.is_empty() {
-        return vec![];
+        return Default::default();
     }
     let ids: Vec<_> = selected.iter().map(|&(id, _)| id).collect();
     let snapshot = {
         let state = engine().inner.read().unwrap_or_else(|e| e.into_inner());
         if state.state != "ready" || !state.usn_watching {
-            return vec![];
+            return Default::default();
         }
         match state.mode.as_str() {
             "service" => None,
             "ntfs-mft" => match crate::mft::query(&state.volumes, &root) {
                 Some(q) => Some(q),
-                None => return vec![],
+                None => return Default::default(),
             },
-            _ => return vec![],
+            _ => return Default::default(),
         }
     };
-    let totals = match snapshot {
-        Some(q) => q.run(&ids, serial),
+    let batch = match snapshot {
+        Some(q) => q.check(&ids, serial, extended, None),
         None => {
-            match service_ipc::send_request(&PipeRequest::FolderSizeTotals { root, serial, ids }) {
-                Ok(PipeResponse::FolderSizeTotals { totals }) => totals,
-                _ => return vec![],
+            match service_ipc::send_request(&PipeRequest::FolderSizeTotals {
+                root,
+                serial,
+                ids,
+                extended,
+            }) {
+                Ok(PipeResponse::FolderSizeTotals { batch }) => batch,
+                _ => return Default::default(),
             }
         }
     };
-    selected_totals(paths, selected, totals)
+    selected_totals(paths, selected, batch)
 }
 
 #[cfg(windows)]
-fn refs_totals(root: String, paths: Vec<String>) -> Vec<crate::IndexedFolderTotal> {
+fn refs_totals(root: String, paths: Vec<String>, extended: bool) -> crate::IndexedFolderBatch {
     let Some((serial, selected)) = crate::mft::refs::identify(&root, &paths) else {
-        return vec![];
+        return Default::default();
     };
     if selected.is_empty() {
-        return vec![];
+        return Default::default();
     }
     let ids: Vec<_> = selected.iter().map(|&(id, _)| id).collect();
     let snapshot = {
         let state = engine().inner.read().unwrap_or_else(|e| e.into_inner());
         if state.state != "ready" || !state.usn_watching {
-            return vec![];
+            return Default::default();
         }
         match state.mode.as_str() {
             "service" => None,
             "ntfs-mft" => match crate::mft::refs::query(&state.volumes, &root) {
                 Some(q) => Some(q),
-                None => return vec![],
+                None => return Default::default(),
             },
-            _ => return vec![],
+            _ => return Default::default(),
         }
     };
-    let totals = match snapshot {
-        Some(q) => q.run_refs(&ids, serial),
+    let batch = match snapshot {
+        Some(q) => q.run_refs(&ids, serial, extended, None),
         None => {
             match service_ipc::send_request(&PipeRequest::RefsFolderSizeTotals {
+                extended,
                 root,
                 serial,
                 ids,
             }) {
-                Ok(PipeResponse::RefsFolderSizeTotals { totals }) => totals,
-                _ => return vec![],
+                Ok(PipeResponse::RefsFolderSizeTotals { batch }) => batch,
+                _ => return Default::default(),
             }
         }
     };
-    selected_totals(paths, selected, totals)
+    selected_totals(paths, selected, batch)
 }
 
 #[cfg(windows)]
 fn selected_totals<I: Eq + std::hash::Hash + Copy>(
     paths: Vec<String>,
     selected: Vec<(I, usize)>,
-    totals: Vec<crate::mft::Total<I>>,
-) -> Vec<crate::IndexedFolderTotal> {
-    let totals: HashMap<_, _> = totals.into_iter().map(|t| (t.id, t)).collect();
-    selected
+    batch: crate::mft::Checked<I>,
+) -> crate::IndexedFolderBatch {
+    let deferred = selected
+        .iter()
+        .filter(|(id, _)| batch.deferred.contains(id))
+        .map(|(_, n)| paths[*n].clone())
+        .collect();
+    let totals: HashMap<_, _> = batch.totals.into_iter().map(|t| (t.id, t)).collect();
+    let totals = selected
         .into_iter()
         .filter_map(|(id, idx)| {
             let t = totals.get(&id)?;
@@ -172,7 +187,16 @@ fn selected_totals<I: Eq + std::hash::Hash + Copy>(
                 file_count: t.files,
             })
         })
-        .collect()
+        .collect();
+    crate::IndexedFolderBatch {
+        totals,
+        deferred,
+        checks: batch.checks,
+        rechecked: batch.rechecked,
+        denied: batch.denied,
+        unavailable: batch.unavailable,
+        check_ms: batch.check_us as f64 / 1000.0,
+    }
 }
 
 pub fn folder_size_changes(root: String, cursor: String) -> crate::FolderSizeChanges {

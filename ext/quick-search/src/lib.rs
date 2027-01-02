@@ -24,7 +24,8 @@ mod volume;
 use nsh_core::prelude::*;
 
 pub use types::{
-    FolderSizeChanges, IndexStatus, IndexedFolderTotal, MruEntry, SearchHit, SearchResponse,
+    FolderSizeChanges, IndexStatus, IndexedFolderBatch, IndexedFolderTotal, MruEntry, SearchHit,
+    SearchResponse,
 };
 
 /// Internal shared runtime helpers consumed by the standalone `VeloFilesIndexService` binary.
@@ -32,6 +33,7 @@ pub use types::{
 pub mod svc_runtime {
     pub use crate::index::search_volumes_raw;
     pub use crate::matcher::parse_query;
+    pub use crate::mft::Checked;
     #[cfg(all(windows, feature = "service-tests"))]
     pub use crate::mft::fixtures::*;
     #[cfg(windows)]
@@ -70,11 +72,30 @@ impl QuickSearch {
         index::FOLDER_SIZES.store(enabled, std::sync::atomic::Ordering::Release);
     }
 
+    /// Deferred IDs are resolved back to this request's paths before reaching JS.
+    pub async fn folder_size_batch(
+        root: String,
+        paths: Vec<String>,
+        extended: bool,
+    ) -> IndexedFolderBatch {
+        #[cfg(windows)]
+        {
+            blocking(move || index::folder_size_totals(root, paths, extended))
+                .await
+                .unwrap_or_default()
+        }
+        #[cfg(not(windows))]
+        {
+            let _ = (root, paths, extended);
+            IndexedFolderBatch::default()
+        }
+    }
+
     /// Return only complete directory totals that this caller may read.
     pub async fn folder_size_totals(root: String, paths: Vec<String>) -> Vec<IndexedFolderTotal> {
         #[cfg(windows)]
         {
-            blocking(move || index::folder_size_totals(root, paths))
+            blocking(move || index::folder_size_totals(root, paths, false).totals)
                 .await
                 .unwrap_or_default()
         }

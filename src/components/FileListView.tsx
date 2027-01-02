@@ -326,6 +326,19 @@ export function FileListView(props: {
     grid: createListVisibility(),
     list: createListVisibility(),
   };
+  const visibleFolderPaths = () => {
+    const mode = paneViewMode(pane());
+    if (mode !== "details" && mode !== "list" && mode !== "grid") return [];
+    const paths: string[] = [];
+    const source = mode === "details" ? detailsRows() : mode === "grid" ? gridRows()
+      : isListGrouped() ? compactListGroupedRows() : compactListColumns();
+    visibility[mode].each(source.length, (i) => {
+      const row = source.at(i);
+      if ("entry" in row && row.entry.isDir) paths.push(row.entry.path);
+      if ("items" in row) for (const item of row.items) if (item.isDir) paths.push(item.path);
+    });
+    return paths;
+  };
   const listRefVersion = signal(0);
   let listRefBumpScheduled = false;
   const bumpListRefVersion = () => {
@@ -524,7 +537,7 @@ export function FileListView(props: {
     if (enabled && !isVirtualView(path)) {
       queueMicrotask(() => {
         if (paneScanDisposed || seq !== folderSizeEffectSeq) return;
-        calculateFolderSizes(list, { automatic: true, channel, useIndex });
+        calculateFolderSizes(list, { automatic: true, channel, useIndex, viewport: visibleFolderPaths });
       });
     } else {
       cancelAutomaticFolderSizes(channel);
