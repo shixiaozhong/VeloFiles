@@ -27,7 +27,7 @@ env:
 
 jobs:
   build:
-    if: github.ref == 'refs/heads/main'
+    if: github.repository == 'shixiaozhong/VeloFiles' && github.ref == 'refs/heads/main'
     strategy:
       fail-fast: false
       matrix:
@@ -41,9 +41,13 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-      - name: Verify official release destination
+      - name: Verify official source and distribution repositories
         run: |
-          if ((Get-Content plugin-registry.json -Raw | ConvertFrom-Json).repository -ne $env:GITHUB_REPOSITORY) { throw 'Unexpected release repository' }
+          $config = Get-Content plugin-registry.json -Raw | ConvertFrom-Json
+          if ($config.sourceRepository -cne $env:GITHUB_REPOSITORY -or
+              $config.repository -cne 'shixiaozhong/VeloFiles-Plugins' -or $config.branch -cne 'plugin-registry') {
+            throw 'Unexpected plugin distribution configuration'
+          }
       - uses: dtolnay/rust-toolchain@stable
       - name: Restore plugin release Rust cache
         id: plugin-release-cache
@@ -110,15 +114,14 @@ jobs:
 
   publish:
     needs: build
-    if: github.ref == 'refs/heads/main'
+    outputs:
+      version: ${{ steps.compat.outputs.version }}
+    if: github.repository == 'shixiaozhong/VeloFiles' && github.ref == 'refs/heads/main'
     permissions:
       contents: write
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
-      - name: Verify official release destination
-        run: |
-          if ((Get-Content plugin-registry.json -Raw | ConvertFrom-Json).repository -ne $env:GITHUB_REPOSITORY) { throw 'Unexpected release repository' }
       - uses: dtolnay/rust-toolchain@stable
       - name: Restore plugin signer cache
         uses: actions/cache/restore@v4
@@ -138,32 +141,57 @@ jobs:
           pattern: plugin-*
           path: .nsh/standalone
           merge-multiple: true
-      - name: Verify both packages and publish a versioned release
+      - name: Verify signed packages and preserve legacy download URLs
+        id: compat
         env:
           GH_TOKEN: ${{ github.token }}
+        run: ./scripts/publish-plugin-compatibility.ps1 -Plugin $env:PLUGIN
+
+  distribute:
+    needs: publish
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: shixiaozhong/VeloFiles-Plugins
+          ref: main
+          ssh-key: ${{ secrets.VELOFILES_PLUGINS_DEPLOY_KEY }}
+      - name: Pin the latest verified source catalog in the distribution repository
         run: |
-          . ./scripts/plugin-version.ps1
-          $source = Get-PluginSource $env:PLUGIN
-          $tag = $source.Tag
-          $existing = git ls-remote --tags origin "refs/tags/$tag"
-          if ($LASTEXITCODE) { throw "Cannot check existing tag." }
-          if ($existing) {
-            # Re-index the original signed bytes if publication previously stopped after upload.
-            if (($existing -split "\s+")[0] -cne $env:GITHUB_SHA) { throw "Tag already exists on a different commit." }
-            $dir = '.nsh/previous'
-            gh release download $tag --pattern '*.vfplugin' --dir $dir
-            if ($LASTEXITCODE) { throw "Missing release for existing tag $tag" }
-          } else {
-            $dir = '.nsh/standalone'
-          }
-          ./scripts/package-plugins.ps1 -Plugin $env:PLUGIN -OutDir $dir -RegistryOnly
-          $registry = Join-Path $dir 'plugins-registry.json'
-          ./scripts/publish-plugin-registry.ps1 -Registry $registry -Plugin $env:PLUGIN -CheckOnly
-          if (!$existing) {
-            $assets = @(Get-ChildItem -Path "$dir/*.vfplugin" | ForEach-Object FullName)
-            $options = @('--latest=false', '--target', $env:GITHUB_SHA)
-            if ($source.Manifest.beta) { $options += '--prerelease' }
-            gh release create $tag @options --title "$($source.Manifest.name) v$($source.Version)" --notes "VeloFiles plugin. Requires VeloFiles extension API $($source.Manifest.ui.api ?? $source.Manifest.extensionApi)." @assets $registry
-            if ($LASTEXITCODE) { throw "Failed to publish $tag" }
-          }
-          ./scripts/publish-plugin-registry.ps1 -Registry $registry -Plugin $env:PLUGIN
+          set -euo pipefail
+          for attempt in {1..5}; do
+            git fetch --no-tags origin main
+            git checkout --detach FETCH_HEAD
+            revision=$(git ls-remote --exit-code https://github.com/shixiaozhong/VeloFiles.git refs/heads/plugin-registry | cut -f1)
+            [[ "$revision" =~ ^[0-9a-f]{40}$ ]]
+            printf '%s\n' "$revision" > registry-source.txt
+            git add registry-source.txt
+            if git diff --cached --quiet; then
+              git push --dry-run origin HEAD:refs/heads/main
+              exit 0
+            fi
+            git -c user.name=github-actions -c user.email=41898282+github-actions[bot]@users.noreply.github.com commit -m "Sync verified plugin catalog $revision"
+            if git push origin HEAD:refs/heads/main; then exit 0; fi
+            sleep "$attempt"
+          done
+          exit 1
+      - name: Confirm publication in the new marketplace
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.publish.outputs.version }}
+        run: |
+          set -euo pipefail
+          for attempt in {1..30}; do
+            if gh api 'repos/shixiaozhong/VeloFiles-Plugins/contents/plugins-registry.json?ref=plugin-registry' --jq .content |
+              base64 --decode | jq -e --arg id "official.$PLUGIN" --arg version "$VERSION" 'any(.plugins[]; .id == $id and .version == $version)' >/dev/null; then
+              exit 0
+            fi
+            sleep 10
+          done
+          echo "::error::Check the Publish official plugins workflow in VeloFiles-Plugins and re-run it on main."
+          exit 1

@@ -4,7 +4,11 @@ import { PLUGIN_SANDBOXES, inferPluginCategory, type OfficialPluginCatalogItem }
 import registry from "../../../plugin-registry.json";
 import { isOfficialId } from "./official";
 export const pluginRepo = "https://github.com/" + registry.repository;
+export const appRepo = "https://github.com/" + registry.sourceRepository;
 export const PLUGIN_INDEX_URL = "https://raw.githubusercontent.com/" + registry.repository + "/" + registry.branch + "/plugins-registry.json";
+export const LEGACY_INDEX_URL = "https://raw.githubusercontent.com/" + registry.sourceRepository + "/" + registry.branch + "/plugins-registry.json";
+const pluginDownloads = pluginRepo + "/releases/download/";
+const appDownloads = appRepo + "/releases/download/";
 
 export function isCompatiblePlugin(plugin: Pick<OfficialPluginCatalogItem, "version" | "runtime" | "ui" | "extensionApi">) {
   return typeof plugin?.version === "string" && PluginHost.compareVersions(plugin.version, plugin.version) === 0
@@ -33,15 +37,17 @@ export function isRegistryEntry(item: OfficialPluginCatalogItem, platform: strin
 }
 
 // Local development catalogs may predate signing. Restrict their download
-// fallback to the same repository, tag and filename as published packages.
+// fallback to the two official repositories, exact tag and filename.
 export function hasOfficialAsset(item: OfficialPluginCatalogItem, platform: string) {
   if (!isOfficialId(item?.id) || item.official !== true) return false;
   const pkg = item.packages?.[platform];
   const asset = `${item.id}-${platform}.vfplugin`;
-  if (!pkg || pkg.assetName !== asset
-    || typeof pkg.url !== "string" || !pkg.url.startsWith(pluginRepo + "/releases/download/")) return false;
-  const [tag, file, ...extra] = pkg.url.slice((pluginRepo + "/releases/download/").length).split("/");
-  return !extra.length && file === asset && (/^v[0-9][a-zA-Z0-9.+-]*$/.test(tag)
+  if (!pkg || pkg.assetName !== asset || typeof pkg.url !== "string") return false;
+  const prefix = [pluginDownloads, appDownloads].find(base => pkg.url.startsWith(base));
+  if (!prefix) return false;
+  const [tag, file, ...extra] = pkg.url.slice(prefix.length).split("/");
+  return !extra.length && file === asset && (tag === "v0.6.0"
+    || (prefix === appDownloads && /^v[0-9][a-zA-Z0-9.+-]*$/.test(tag))
     || tag === `plugin-${item.id.split(".")[1]}-v${item.version}`);
 }
 
@@ -58,7 +64,11 @@ export function mergePluginCatalog(base: OfficialPluginCatalogItem[], entries: O
     const old = merged.get(item.id);
     if (old) {
       const order = PluginHost.compareVersions(item.version, old.version);
-      if (order !== 1 && !(order === 0 && !old.packages[platform]?.sha256)) continue;
+      const prior = old.packages[platform];
+      const incoming = item.packages[platform];
+      // Switch between mirrors only for the same signed bytes.
+      const relocated = prior?.sha256 === incoming.sha256 && prior?.url !== incoming.url;
+      if (order !== 1 && !(order === 0 && (!prior?.sha256 || relocated))) continue;
     }
     merged.set(item.id, {
       ...item, category: inferPluginCategory(item),

@@ -27,7 +27,7 @@ $seed = Read-PluginSigningSeed $KeyPath
 $publicKey = Get-PluginPublicKey $signer $seed
 if ($UploadToGitHub) {
   Assert-OfficialPluginKey $publicKey
-  $repository = (Get-Content "$repo/plugin-registry.json" -Raw | ConvertFrom-Json).repository
+  $repository = (Get-Content "$repo/plugin-registry.json" -Raw | ConvertFrom-Json).sourceRepository
   $secret = "VELOFILES_PLUGIN_SIGNING_SEED"
   $names = & gh secret list --repo $repository --json name --jq '.[].name'
   if ($LASTEXITCODE -ne 0) { throw "Could not check repository secrets." }

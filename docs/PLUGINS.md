@@ -70,16 +70,23 @@ VeloFiles 仅支持官方插件，包括纯原生、纯界面和混合插件。�
 
 1. 运行 `cargo test --locked --manifest-path plugins/smart-collections/Cargo.toml` 和相关界面测试。可用 `./scripts/package-plugins.ps1 -Plugin smart-collections -Arch x64 -KeyFile <密钥文件>` 验证单插件打包。默认输出到 `.nsh/plugin-releases/plugin-smart-collections-v版本号/`，不会覆盖全量开发目录。
 2. 将改动合入 `main`，在 GitHub Actions 的 **Release plugin** 中选择 **Run workflow**，分支选 `main`，输入 `smart-collections`。也可以执行 `gh workflow run release-plugin.yml --ref main -f plugin=smart-collections`。
-3. 工作流从清单读取版本，只构建所选插件的 Windows x64 和 ARM64 包。合并时复验签名和清单，再创建如 `plugin-smart-collections-v0.1.1` 的标签与 Release。Beta 包标记为预发布，所有插件 Release 均指定 `--latest=false`。主程序的 Latest 和自动更新清单保持不变。
-4. 发布完成后，工作流把两个架构的下载地址、SHA-256 和清单追加到 `plugin-registry` 分支的 `plugins-registry.json`。首次发布会创建该分支。仓库需允许发布作业使用 `contents: write` 写入该分支和创建 Release。
+3. 主仓库 `shixiaozhong/VeloFiles` 保留源码、签名密钥和构建工作流。工作流验证 Windows x64 和 ARM64 两个签名包，在主仓库保留兼容下载地址，并向 `plugin-registry` 分支追加版本、SHA-256 和下载地址。
+4. 工作流将兼容索引的提交 SHA 写入 [VeloFiles-Plugins](https://github.com/shixiaozhong/VeloFiles-Plugins) 的 `registry-source.txt`。该仓库的 **Publish official plugins** 下载原包，上传前后核对 SHA-256，创建如 `plugin-smart-collections-v0.1.1` 的独立 Release，再更新自己的 [市场索引](https://raw.githubusercontent.com/shixiaozhong/VeloFiles-Plugins/plugin-registry/plugins-registry.json)。Beta 包标记为预发布。主仓库工作流会等待新索引包含本次版本。
 
-主程序 **Release** 工作流在构建前读取一次共享索引。x64 和 ARM64 构建通过 `VELOFILES_PLUGIN_REGISTRY` 内置同一份快照，发布页也附上这份 `plugins-registry.json` 作为备用索引。主程序发版不编译、签名或上传插件包，也不写入共享索引。请保留旧版主程序 Release 中仍被引用的插件包，尤其是 `v0.6.0` 的首批签名包。
+#### 兼容旧客户端
 
-索引分支由工作流独立维护，只包含一个 JSON 文件。不同版本保留各自的下载地址，旧版本仍可能被旧客户端使用。请保留对应 Release 和附件。相同 ID 和版本的已发布记录不会被覆盖。若独立 Release 已成功上传而索引更新失败，可重新运行原提交的工作流，脚本会下载原包重新验证后补写索引。并发发布发生冲突时会重新读取并合并，不强推。
+v0.7.0 和 v0.8.0 只接受主仓库的下载地址，且文件名固定。保留主仓库现有插件 Release 和 `v0.6.0` 的原始附件。后续不同插件的兼容包共用 `v0-plugins.1` 等预发布归档，同一插件再次发版时使用下一份归档，避免覆盖原包。兼容归档不设为 Latest，也不触发主程序发版。新仓库的插件标签指向分发仓库，Release 说明链接到主仓库对应源码。
+
+主程序 **Release** 工作流让 x64 和 ARM64 构建通过 `VELOFILES_PLUGIN_REGISTRY` 内置同一份新市场快照。主程序 Release 附带的 `plugins-registry.json` 继续使用兼容索引，供旧客户端回退。主程序发版不构建插件，也不写入市场索引。
+
+#### 权限与恢复
+
+- 主仓库的 `VELOFILES_PLUGINS_DEPLOY_KEY` 是仅对分发仓库可写的 SSH 部署密钥，只有独立的 `distribute` 作业使用。两个仓库分别用自己的 `GITHUB_TOKEN` 写入本仓库。插件签名和 UI 签名密钥只配置在主仓库。
+- 两个仓库的 `plugin-registry` 分支均只包含 `plugins-registry.json`。已有记录不可替换或删除。兼容归档上传中断时，重跑同一提交的 **Release plugin** 会下载并复验已存在的包，补齐缺失的架构。若分发仓库已收到索引提交但发布中断，在该仓库的 `main` 上重新运行 **Publish official plugins**，随后重跑主仓库失败的作业。
 
 ### 客户端检查与安装
 
-有已安装插件时，打开设置会在后台检查共享索引。进入插件页也会检查，两处共用同一请求，成功后 15 分钟内不重复自动请求，失败后 1 分钟可重试。手动刷新可立即检查。索引不可用时会尝试主程序最新 Release 的清单，再尝试本地开发清单。内置列表和本次会话已获取的可用版本在离线时仍可浏览。
+有已安装插件时，打开设置会在后台检查共享索引。进入插件页也会检查，两处共用同一请求，成功后 15 分钟内不重复自动请求，失败后 1 分钟可重试。手动刷新可立即检查。新市场不可用时依次尝试主仓库兼容索引、主程序最新 Release 的清单和本地开发清单。内置列表和本次会话已获取的可用版本在离线时仍可浏览。
 
 设置导航中的「插件」角标显示尚未查看的可用更新数量。点击带角标的「插件」会打开「已安装」。查看后按插件 ID 和版本在本地记录，同一版本不重复提醒，更新按钮仍然保留。仅在设置搜索中匹配到插件不会清除角标。
 

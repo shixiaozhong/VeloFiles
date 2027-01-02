@@ -1,13 +1,15 @@
 #Requires -Version 7.0
 <#
 .SYNOPSIS
-Append one verified standalone release to the plugin-registry branch.
-Use -CheckOnly -Plugin NAME before creating an independent release.
+Append a verified package pair to the source repository's compatibility catalog.
+Return the shared, immutable asset location with -Plan before uploading.
 #>
 [CmdletBinding()]
 param(
   [Parameter(Mandatory)][string]$Registry,
   [Parameter(Mandatory)][string]$Plugin,
+  [switch]$Plan,
+  [string]$MirrorTag,
   [switch]$CheckOnly
 )
 $ErrorActionPreference = 'Stop'
@@ -21,6 +23,8 @@ if ($incoming.plugins.Count -ne 1 -or $incoming.plugins[0].official -isnot [bool
   throw "Expected only official.$Plugin."
 }
 $item = $incoming.plugins[0]
+if ($Plugin -cnotmatch '^[a-z0-9]+(-[a-z0-9]+)*$' -or $item.version -cnotmatch '^[0-9]+\.[0-9]+\.[0-9]+$' -or
+    $item.packages.Count -ne 2) { throw 'Invalid plugin version or architectures.' }
 $tag = "plugin-$Plugin-v$($item.version)"
 foreach ($arch in 'windows-x64','windows-arm64') {
   $asset = $item.packages[$arch]
@@ -59,6 +63,26 @@ for ($attempt = 1; $attempt -le 5; $attempt++) {
   }
   $prior = @($entries | Where-Object { $_.id -ceq $item.id })
   $same = $prior | Where-Object { $_.version -ceq $item.version } | Select-Object -First 1
+  if (!$same -and ($prior | Where-Object { [version]$_.version -gt [version]$item.version })) {
+    throw "Cannot release an older version of $Plugin."
+  }
+  # Older clients only accept VeloFiles URLs and fixed filenames. Share one
+  # archive across plugins, moving to the next archive before reusing a name.
+  $slot = 1
+  foreach ($entry in $prior) {
+    if ($entry.packages['windows-x64'].url -cmatch '/releases/download/v0-plugins\.([1-9][0-9]*)/') {
+      $slot = [Math]::Max($slot, 1 + [int]$Matches[1])
+    }
+  }
+  $archive = if ($same) { $same.packages['windows-x64'].url.Split('/')[-2] } else { "v0-plugins.$slot" }
+  if ($archive -cne $tag -and $archive -cne 'v0.6.0' -and $archive -cnotmatch '^v0-plugins\.[1-9][0-9]*$') {
+    throw "Invalid compatibility archive: $archive"
+  }
+  if ($Plan) { return $archive }
+  if (!$CheckOnly -and $archive -cne $MirrorTag) { throw 'Compatibility archive changed. Retry publication.' }
+  foreach ($asset in $item.packages.Values) {
+    $asset.url = "https://github.com/$($config.sourceRepository)/releases/download/$archive/$($asset.assetName)"
+  }
   if ($same) {
     foreach ($arch in 'windows-x64','windows-arm64') {
       if ($same.packages[$arch].sha256 -cne $item.packages[$arch].sha256 -or
@@ -68,10 +92,8 @@ for ($attempt = 1; $attempt -le 5; $attempt++) {
     }
     return
   }
-  if ($prior | Where-Object { [version]$_.version -gt [version]$item.version }) {
-    throw "Cannot release an older version of $Plugin."
-  }
   if ($CheckOnly) { return }
+  if ($env:GITHUB_SHA -cmatch '^[a-f0-9]{40}$') { $item.sourceCommit = $env:GITHUB_SHA }
   $entries += $item
 
   $index = [ordered]@{

@@ -4,6 +4,7 @@ on:
   push:
     tags:
       - "v*"
+      - "!v0-plugins.*"
   workflow_dispatch:
     inputs:
       tag:
@@ -31,8 +32,15 @@ jobs:
         run: python scripts/snapshot-registry.py registry/plugins-registry.json
       - uses: actions/upload-artifact@v4
         with:
-          name: release-plugin-index
+          name: bundled-plugin-index
           path: registry/plugins-registry.json
+          if-no-files-found: error
+      - name: Preserve the fallback index for clients restricted to app release URLs
+        run: python scripts/snapshot-registry.py --legacy legacy/plugins-registry.json
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-plugin-index
+          path: legacy/plugins-registry.json
           if-no-files-found: error
 
   build-windows:
@@ -62,7 +70,7 @@ jobs:
       - name: Use the same published plugin index for both architectures
         uses: actions/download-artifact@v4
         with:
-          name: release-plugin-index
+          name: bundled-plugin-index
           path: .nsh/release-input
 
       - name: Validate release version matches nsh.json
@@ -339,7 +347,7 @@ jobs:
             如果卸载旧版后无法打开文件夹或使用 Win+E，请用原 Windows 账户运行本版 **setup.exe 安装包**，安装到原目录后从 Windows 设置中卸载 VeloFiles。无需启动应用。
 
             ### Optional Plugins (Settings -> Plugins -> Browse Plugins)
-            Install and update plugins in VeloFiles. Plugins are released independently. `plugins-registry.json` lists published versions and their original download locations.
+            Install and update plugins in VeloFiles. [Official plugins](https://github.com/shixiaozhong/VeloFiles-Plugins/releases) are released independently. `plugins-registry.json` preserves download links for older clients.
 
             ### Auto-Update & Verification
             - **Updater Manifest & Delta Patches**: `latest.json` + `latest.json.sig` + `*.patch` (covers both `windows-x86_64` and `windows-aarch64`)

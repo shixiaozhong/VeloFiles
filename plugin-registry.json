@@ -1,4 +1,5 @@
 {
-  "repository": "shixiaozhong/VeloFiles",
+  "sourceRepository": "shixiaozhong/VeloFiles",
+  "repository": "shixiaozhong/VeloFiles-Plugins",
   "branch": "plugin-registry"
 }
